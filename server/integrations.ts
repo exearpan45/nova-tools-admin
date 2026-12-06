@@ -1,0 +1,894 @@
+import crypto from 'node:crypto';
+import { getDb, isSupabaseServerConfigured, recordAuditLog, createNotification } from './db.ts';
+import { getAuthStatus } from './auth.ts';
+import { getGa4Config, parseGoogleServiceAccount } from './env.ts';
+
+export type IntegrationStatus =
+  | 'connected'
+  | 'partially_connected'
+  | 'not_configured'
+  | 'permission_denied'
+  | 'temporarily_unavailable';
+
+export interface IntegrationState {
+  provider: 'supabase' | 'github' | 'vercel' | 'ga4' | 'gsc' | 'resend';
+  label: string;
+  optional: boolean;
+  status: IntegrationStatus;
+  lastCheckedAt: string;
+  lastSuccessAt: string | null;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  availableOperations: string[];
+  missingPermissions: string[];
+  setupInstructions: string[];
+}
+
+function saveIntegrationRecord(state: IntegrationState): void {
+  const db = getDb();
+  const prev = db
+    .prepare('SELECT last_success_at, last_sync_at FROM admin_integrations WHERE provider = ?')
+    .get(state.provider) as { last_success_at: string | null; last_sync_at: string | null } | undefined;
+
+  const lastSuccess = state.status === 'connected' ? state.lastCheckedAt : prev?.last_success_at || null;
+  const lastSync = state.lastSyncAt || prev?.last_sync_at || null;
+
+  db.prepare(
+    `INSERT INTO admin_integrations (provider, status, last_checked_at, last_success_at, last_sync_at, last_error, metadata)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(provider) DO UPDATE SET
+       status = excluded.status,
+       last_checked_at = excluded.last_checked_at,
+       last_success_at = COALESCE(excluded.last_success_at, admin_integrations.last_success_at),
+       last_sync_at = COALESCE(excluded.last_sync_at, admin_integrations.last_sync_at),
+       last_error = excluded.last_error,
+       metadata = excluded.metadata`
+  ).run(
+    state.provider,
+    state.status,
+    state.lastCheckedAt,
+    lastSuccess,
+    lastSync,
+    state.lastError,
+    JSON.stringify({
+      availableOperations: state.availableOperations,
+      missingPermissions: state.missingPermissions,
+    })
+  );
+  state.lastSuccessAt = lastSuccess;
+  state.lastSyncAt = lastSync;
+}
+
+export async function checkAllIntegrations(): Promise<IntegrationState[]> {
+  const now = new Date().toISOString();
+  const results: IntegrationState[] = [];
+
+  // 1. Supabase
+  if (isSupabaseServerConfigured()) {
+    try {
+      const url = process.env.SUPABASE_URL!.trim().replace(/\/$/, '');
+      const key = process.env.SUPABASE_SERVICE_ROLE_KEY!.trim();
+      const resp = await fetch(`${url}/rest/v1/admin_settings?select=key&limit=1`, {
+        headers: { apikey: key, Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      const authStatus = getAuthStatus();
+      const state: IntegrationState = {
+        provider: 'supabase',
+        label: 'Supabase PostgreSQL & Auth',
+        optional: true,
+        status: resp.ok ? 'connected' : resp.status === 404 ? 'partially_connected' : 'permission_denied',
+        lastCheckedAt: now,
+        lastSuccessAt: resp.ok ? now : null,
+        lastSyncAt: resp.ok ? now : null,
+        lastError: resp.ok
+          ? null
+          : resp.status === 404
+            ? 'Supabase connected, but 001_nova_control_center.sql migration tables are not applied yet.'
+            : `HTTP ${resp.status} from Supabase REST API`,
+        availableOperations: resp.ok
+          ? ['Owner Auth verification', 'Persistent admin tables', 'RLS enforcement', 'Ratings RPC queries']
+          : ['Owner Auth verification'],
+        missingPermissions: resp.ok ? [] : ['Apply supabase/migrations/001_nova_control_center.sql'],
+        setupInstructions: [
+          `Auth mode active: ${authStatus.authMode}`,
+          'Run supabase/migrations/001_nova_control_center.sql in Supabase SQL Editor.',
+        ],
+      };
+      saveIntegrationRecord(state);
+      results.push(state);
+    } catch (err) {
+      const state: IntegrationState = {
+        provider: 'supabase',
+        label: 'Supabase PostgreSQL & Auth',
+        optional: true,
+        status: 'temporarily_unavailable',
+        lastCheckedAt: now,
+        lastSuccessAt: null,
+        lastSyncAt: null,
+        lastError: err instanceof Error ? err.message : 'Connection failed',
+        availableOperations: [],
+        missingPermissions: ['Network reachability to SUPABASE_URL'],
+        setupInstructions: ['Verify SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in environment secrets.'],
+      };
+      saveIntegrationRecord(state);
+      results.push(state);
+    }
+  } else {
+    const state: IntegrationState = {
+      provider: 'supabase',
+      label: 'Supabase PostgreSQL & Auth',
+      optional: true,
+      status: 'not_configured',
+      lastCheckedAt: now,
+      lastSuccessAt: null,
+      lastSyncAt: null,
+      lastError: 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are not configured. Using local SQLite preview store.',
+      availableOperations: ['Local SQLite persistence (preview)', 'Public ratings endpoint read'],
+      missingPermissions: ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'VITE_SUPABASE_URL', 'VITE_SUPABASE_PUBLISHABLE_KEY'],
+      setupInstructions: [
+        'Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to server environment secrets.',
+        'Apply supabase/migrations/001_nova_control_center.sql on the NOVA Tools Supabase project.',
+      ],
+    };
+    saveIntegrationRecord(state);
+    results.push(state);
+  }
+
+  // 2. GitHub
+  const owner = (process.env.NOVA_GITHUB_OWNER || 'exearpan45').trim();
+  const repo = (process.env.NOVA_GITHUB_REPO || 'Nova-Tools').trim();
+  const ghToken = process.env.GITHUB_TOKEN?.trim();
+  try {
+    const resp = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
+      headers: {
+        Accept: 'application/vnd.github.v3+json',
+        'User-Agent': 'NOVA-Control-Center/2.0',
+        ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    const json = (resp.ok ? await resp.json() : null) as { permissions?: { push?: boolean } } | null;
+    const hasPush = Boolean(ghToken && json?.permissions?.push);
+    const state: IntegrationState = {
+      provider: 'github',
+      label: 'GitHub Repository (Nova-Tools)',
+      optional: false,
+      status: !resp.ok
+        ? resp.status === 401 || resp.status === 403
+          ? 'permission_denied'
+          : 'temporarily_unavailable'
+        : hasPush
+          ? 'connected'
+          : 'partially_connected',
+      lastCheckedAt: now,
+      lastSuccessAt: resp.ok ? now : null,
+      lastSyncAt: resp.ok ? now : null,
+      lastError: !resp.ok
+        ? `GitHub API returned HTTP ${resp.status}`
+        : hasPush
+          ? null
+          : 'Read-only access active via public repository. GITHUB_TOKEN with repo contents write access is required to commit tool or CMS edits.',
+      availableOperations: resp.ok
+        ? hasPush
+          ? ['Read tool registry', 'Commit tool metadata edits', 'Create CMS publishing branches/PRs']
+          : ['Read live tool registry', 'Read suites, guides, sitemap, robots.txt']
+        : [],
+      missingPermissions: hasPush ? [] : ['GITHUB_TOKEN with Contents: Read & Write on exearpan45/Nova-Tools'],
+      setupInstructions: [
+        'Create a fine-grained GitHub PAT scoped to exearpan45/Nova-Tools (Contents: Read & Write).',
+        'Set GITHUB_TOKEN in server environment variables.',
+      ],
+    };
+    saveIntegrationRecord(state);
+    results.push(state);
+  } catch (err) {
+    const state: IntegrationState = {
+      provider: 'github',
+      label: 'GitHub Repository (Nova-Tools)',
+      optional: false,
+      status: 'temporarily_unavailable',
+      lastCheckedAt: now,
+      lastSuccessAt: null,
+      lastSyncAt: null,
+      lastError: err instanceof Error ? err.message : 'GitHub unreachable',
+      availableOperations: [],
+      missingPermissions: ['GitHub API connectivity'],
+      setupInstructions: ['Verify outbound HTTPS access and GITHUB_TOKEN.'],
+    };
+    saveIntegrationRecord(state);
+    results.push(state);
+  }
+
+  // 3. Vercel
+  const vercelToken = process.env.VERCEL_TOKEN?.trim();
+  const vercelProjectId = process.env.VERCEL_PROJECT_ID?.trim();
+  if (vercelToken) {
+    try {
+      const teamQuery = process.env.VERCEL_TEAM_ID?.trim()
+        ? `&teamId=${encodeURIComponent(process.env.VERCEL_TEAM_ID.trim())}`
+        : '';
+      const projQuery = vercelProjectId ? `&projectId=${encodeURIComponent(vercelProjectId)}` : '';
+      const resp = await fetch(`https://api.vercel.com/v6/deployments?limit=1${projQuery}${teamQuery}`, {
+        headers: { Authorization: `Bearer ${vercelToken}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      const state: IntegrationState = {
+        provider: 'vercel',
+        label: 'Vercel Deployment Pipeline',
+        optional: true,
+        status: resp.ok ? 'connected' : resp.status === 401 || resp.status === 403 ? 'permission_denied' : 'temporarily_unavailable',
+        lastCheckedAt: now,
+        lastSuccessAt: resp.ok ? now : null,
+        lastSyncAt: resp.ok ? now : null,
+        lastError: resp.ok ? null : `Vercel API returned HTTP ${resp.status}`,
+        availableOperations: resp.ok ? ['Read deployment status', 'Track preview/production rollouts'] : [],
+        missingPermissions: resp.ok ? [] : ['Valid VERCEL_TOKEN'],
+        setupInstructions: ['Configure VERCEL_TOKEN and VERCEL_PROJECT_ID in server secrets.'],
+      };
+      saveIntegrationRecord(state);
+      results.push(state);
+    } catch (err) {
+      const state: IntegrationState = {
+        provider: 'vercel',
+        label: 'Vercel Deployment Pipeline',
+        optional: true,
+        status: 'temporarily_unavailable',
+        lastCheckedAt: now,
+        lastSuccessAt: null,
+        lastSyncAt: null,
+        lastError: err instanceof Error ? err.message : 'Vercel API unreachable',
+        availableOperations: [],
+        missingPermissions: [],
+        setupInstructions: ['Verify Vercel API connectivity.'],
+      };
+      saveIntegrationRecord(state);
+      results.push(state);
+    }
+  } else {
+    const state: IntegrationState = {
+      provider: 'vercel',
+      label: 'Vercel Deployment Pipeline',
+      optional: true,
+      status: 'not_configured',
+      lastCheckedAt: now,
+      lastSuccessAt: null,
+      lastSyncAt: null,
+      lastError: 'VERCEL_TOKEN is not configured. Public endpoint availability is still monitored via HTTPS.',
+      availableOperations: ['Public HTTPS availability checks'],
+      missingPermissions: ['VERCEL_TOKEN', 'VERCEL_PROJECT_ID'],
+      setupInstructions: ['Create a Vercel API token and set VERCEL_TOKEN + VERCEL_PROJECT_ID in server secrets.'],
+    };
+    saveIntegrationRecord(state);
+    results.push(state);
+  }
+
+  // 4. Google Analytics 4 (STRICTLY OPTIONAL)
+  const ga4Config = getGa4Config();
+  const ga4State: IntegrationState = ga4Config.enabled
+    ? await verifyGoogleIntegration('ga4', 'Google Analytics 4 (G-X5PB7K7H9N)', [
+        'https://www.googleapis.com/auth/analytics.readonly',
+      ])
+    : {
+        provider: 'ga4',
+        label: 'Google Analytics 4 (G-X5PB7K7H9N)',
+        optional: true,
+        status: ga4Config.serviceAccount.configured && !ga4Config.serviceAccount.valid ? 'permission_denied' : 'not_configured',
+        lastCheckedAt: now,
+        lastSuccessAt: null,
+        lastSyncAt: null,
+        lastError:
+          ga4Config.serviceAccount.configured && !ga4Config.serviceAccount.valid
+            ? ga4Config.serviceAccount.error
+            : 'Google Analytics not configured',
+        availableOperations: ['Public site uses measurement ID G-X5PB7K7H9N (GA4 Data API disabled until configured)'],
+        missingPermissions: [
+          ...(!ga4Config.propertyId ? ['GA4_PROPERTY_ID (optional)'] : []),
+          ...(!ga4Config.serviceAccount.valid ? ['GOOGLE_SERVICE_ACCOUNT_JSON (optional)'] : []),
+        ],
+        setupInstructions: [
+          'Optional: Set GA4_PROPERTY_ID and GOOGLE_SERVICE_ACCOUNT_JSON to enable Analytics Data API charts.',
+          'All other NOVA Control Center modules operate normally without Google Analytics.',
+        ],
+      };
+  saveIntegrationRecord(ga4State);
+  results.push(ga4State);
+
+  // 5. Google Search Console (STRICTLY OPTIONAL)
+  const gscAccount = parseGoogleServiceAccount();
+  const gscState: IntegrationState =
+    gscAccount.configured && gscAccount.valid
+      ? await verifyGoogleIntegration('gsc', 'Google Search Console', [
+          'https://www.googleapis.com/auth/webmasters.readonly',
+        ])
+      : {
+          provider: 'gsc',
+          label: 'Google Search Console',
+          optional: true,
+          status: gscAccount.configured && !gscAccount.valid ? 'permission_denied' : 'not_configured',
+          lastCheckedAt: now,
+          lastSuccessAt: null,
+          lastSyncAt: null,
+          lastError:
+            gscAccount.configured && !gscAccount.valid
+              ? gscAccount.error
+              : 'Google Search Console not configured',
+          availableOperations: ['Live sitemap.xml, robots.txt & canonical audit'],
+          missingPermissions: ['GOOGLE_SERVICE_ACCOUNT_JSON (optional)'],
+          setupInstructions: [
+            'Optional: Set GOOGLE_SERVICE_ACCOUNT_JSON to import Search Console clicks and impressions.',
+          ],
+        };
+  saveIntegrationRecord(gscState);
+  results.push(gscState);
+
+  // 6. Resend
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  if (resendKey) {
+    try {
+      const resp = await fetch('https://api.resend.com/domains', {
+        headers: { Authorization: `Bearer ${resendKey}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      const domainsJson = (resp.ok ? await resp.json() : null) as { data?: Array<{ name: string; status: string }> } | null;
+      const verifiedDomain = domainsJson?.data?.find((d) => d.status === 'verified');
+      const state: IntegrationState = {
+        provider: 'resend',
+        label: 'Resend Email Delivery',
+        optional: true,
+        status: resp.ok ? (verifiedDomain ? 'connected' : 'partially_connected') : 'permission_denied',
+        lastCheckedAt: now,
+        lastSuccessAt: resp.ok ? now : null,
+        lastSyncAt: resp.ok ? now : null,
+        lastError: !resp.ok
+          ? `Resend API returned HTTP ${resp.status}`
+          : verifiedDomain
+            ? null
+            : 'Resend key valid, but no verified sending domain found (onboarding@resend.dev testing mode only).',
+        availableOperations: resp.ok ? ['Send owner notifications', 'Send inbox replies'] : [],
+        missingPermissions: verifiedDomain ? [] : ['Verified custom sending domain + RESEND_FROM_EMAIL'],
+        setupInstructions: ['Verify a sending domain in Resend and set RESEND_FROM_EMAIL.'],
+      };
+      saveIntegrationRecord(state);
+      results.push(state);
+    } catch (err) {
+      const state: IntegrationState = {
+        provider: 'resend',
+        label: 'Resend Email Delivery',
+        optional: true,
+        status: 'temporarily_unavailable',
+        lastCheckedAt: now,
+        lastSuccessAt: null,
+        lastSyncAt: null,
+        lastError: err instanceof Error ? err.message : 'Resend API unreachable',
+        availableOperations: [],
+        missingPermissions: [],
+        setupInstructions: ['Verify network access and RESEND_API_KEY.'],
+      };
+      saveIntegrationRecord(state);
+      results.push(state);
+    }
+  } else {
+    const state: IntegrationState = {
+      provider: 'resend',
+      label: 'Resend Email Delivery',
+      optional: true,
+      status: 'not_configured',
+      lastCheckedAt: now,
+      lastSuccessAt: null,
+      lastSyncAt: null,
+      lastError: 'RESEND_API_KEY is not configured. Inbox messages are stored in the admin database; outgoing email replies require RESEND_API_KEY.',
+      availableOperations: ['Local/DB contact inbox persistence'],
+      missingPermissions: ['RESEND_API_KEY', 'RESEND_FROM_EMAIL'],
+      setupInstructions: ['Set RESEND_API_KEY and verified RESEND_FROM_EMAIL in server secrets.'],
+    };
+    saveIntegrationRecord(state);
+    results.push(state);
+  }
+
+  return results;
+}
+
+async function getGoogleAccessToken(scopes: string[]): Promise<string> {
+  const check = parseGoogleServiceAccount();
+  if (!check.configured || !check.valid || !check.credentials) {
+    throw new Error(check.error || 'Google Analytics not configured');
+  }
+  const sa = check.credentials;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const claim = Buffer.from(
+    JSON.stringify({
+      iss: sa.client_email,
+      scope: scopes.join(' '),
+      aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
+      iat: nowSec,
+      exp: nowSec + 3600,
+    })
+  ).toString('base64url');
+
+  let signature: string;
+  try {
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(`${header}.${claim}`);
+    signature = signer.sign(sa.private_key, 'base64url');
+  } catch {
+    throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON private_key is invalid or malformed.');
+  }
+  const assertion = `${header}.${claim}.${signature}`;
+
+  const tokenResp = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!tokenResp.ok) {
+    const errText = await tokenResp.text();
+    throw new Error(`Google OAuth token exchange failed (${tokenResp.status}): ${errText.slice(0, 160)}`);
+  }
+  const tokenJson = (await tokenResp.json()) as { access_token: string };
+  return tokenJson.access_token;
+}
+
+async function verifyGoogleIntegration(
+  provider: 'ga4' | 'gsc',
+  label: string,
+  scopes: string[]
+): Promise<IntegrationState> {
+  const now = new Date().toISOString();
+  try {
+    const token = await getGoogleAccessToken(scopes);
+    if (provider === 'ga4') {
+      const propId = process.env.GA4_PROPERTY_ID?.trim();
+      if (!propId) {
+        return {
+          provider,
+          label,
+          optional: true,
+          status: 'not_configured',
+          lastCheckedAt: now,
+          lastSuccessAt: null,
+          lastSyncAt: null,
+          lastError: 'Google Analytics not configured',
+          availableOperations: [],
+          missingPermissions: ['GA4_PROPERTY_ID (optional)'],
+          setupInstructions: ['Optional: Set GA4_PROPERTY_ID to enable GA4 reporting.'],
+        };
+      }
+      const resp = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${encodeURIComponent(propId)}:runReport`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dateRanges: [{ startDate: '7daysAgo', endDate: 'today' }],
+          metrics: [{ name: 'activeUsers' }],
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+      return {
+        provider,
+        label,
+        optional: true,
+        status: resp.ok ? 'connected' : resp.status === 403 ? 'permission_denied' : 'temporarily_unavailable',
+        lastCheckedAt: now,
+        lastSuccessAt: resp.ok ? now : null,
+        lastSyncAt: resp.ok ? now : null,
+        lastError: resp.ok ? null : `GA4 Data API returned HTTP ${resp.status}`,
+        availableOperations: resp.ok ? ['GA4 Data API reports', 'Traffic & device breakdown', 'Tool usage events'] : [],
+        missingPermissions: resp.ok ? [] : ['Grant service account Viewer access on GA4 property'],
+        setupInstructions: ['GA4 property ID: ' + propId],
+      };
+    } else {
+      const siteUrl = (process.env.GSC_SITE_URL || 'https://nova-tools-dun.vercel.app/').trim();
+      const resp = await fetch(
+        `https://searchconsole.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            startDate: new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10),
+            endDate: new Date().toISOString().slice(0, 10),
+            rowLimit: 1,
+          }),
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      return {
+        provider,
+        label,
+        optional: true,
+        status: resp.ok ? 'connected' : resp.status === 403 ? 'permission_denied' : 'temporarily_unavailable',
+        lastCheckedAt: now,
+        lastSuccessAt: resp.ok ? now : null,
+        lastSyncAt: resp.ok ? now : null,
+        lastError: resp.ok ? null : `Search Console API returned HTTP ${resp.status}`,
+        availableOperations: resp.ok ? ['Search clicks & impressions', 'Top queries & pages', 'CTR & average position'] : [],
+        missingPermissions: resp.ok ? [] : ['Grant service account access in Google Search Console'],
+        setupInstructions: ['Search Console property: ' + siteUrl],
+      };
+    }
+  } catch (err) {
+    return {
+      provider,
+      label,
+      optional: true,
+      status: 'permission_denied',
+      lastCheckedAt: now,
+      lastSuccessAt: null,
+      lastSyncAt: null,
+      lastError: err instanceof Error ? err.message : 'Google authentication failed',
+      availableOperations: [],
+      missingPermissions: ['Valid GOOGLE_SERVICE_ACCOUNT_JSON (optional)'],
+      setupInstructions: ['Check Google service account credentials.'],
+    };
+  }
+}
+
+export async function queryGa4Analytics(startDate: string, endDate: string) {
+  const ga4Config = getGa4Config();
+  if (!ga4Config.enabled || !ga4Config.propertyId) {
+    return {
+      configured: false,
+      optional: true,
+      measurementId: 'G-X5PB7K7H9N',
+      error: ga4Config.message || 'Google Analytics not configured',
+    };
+  }
+  const propId = ga4Config.propertyId;
+  try {
+    const token = await getGoogleAccessToken(['https://www.googleapis.com/auth/analytics.readonly']);
+    const endpoint = `https://analyticsdata.googleapis.com/v1beta/properties/${encodeURIComponent(propId)}:runReport`;
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+    const [summaryResp, dailyResp, pagesResp, devicesResp, sourcesResp] = await Promise.all([
+      fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          dateRanges: [{ startDate, endDate }],
+          metrics: [
+            { name: 'totalUsers' },
+            { name: 'activeUsers' },
+            { name: 'sessions' },
+            { name: 'screenPageViews' },
+            { name: 'engagementRate' },
+          ],
+        }),
+      }),
+      fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          dateRanges: [{ startDate, endDate }],
+          dimensions: [{ name: 'date' }],
+          metrics: [{ name: 'activeUsers' }, { name: 'screenPageViews' }, { name: 'sessions' }],
+          orderBys: [{ dimension: { dimensionName: 'date' } }],
+        }),
+      }),
+      fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          dateRanges: [{ startDate, endDate }],
+          dimensions: [{ name: 'pagePath' }],
+          metrics: [{ name: 'screenPageViews' }, { name: 'activeUsers' }],
+          limit: 15,
+        }),
+      }),
+      fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          dateRanges: [{ startDate, endDate }],
+          dimensions: [{ name: 'deviceCategory' }],
+          metrics: [{ name: 'sessions' }],
+        }),
+      }),
+      fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          dateRanges: [{ startDate, endDate }],
+          dimensions: [{ name: 'sessionDefaultChannelGroup' }],
+          metrics: [{ name: 'sessions' }],
+          limit: 8,
+        }),
+      }),
+    ]);
+
+    if (!summaryResp.ok) {
+      const msg = `GA4 Data API error (HTTP ${summaryResp.status})`;
+      createNotification({
+        title: 'GA4 Synchronization Failed',
+        message: msg,
+        severity: 'warning',
+        relatedType: 'integration',
+        relatedId: 'ga4',
+      });
+      return { configured: true, optional: true, measurementId: 'G-X5PB7K7H9N', error: msg };
+    }
+
+    const summary = (await summaryResp.json()) as { rows?: Array<{ metricValues: Array<{ value: string }> }> };
+    const daily = (await dailyResp.json()) as {
+      rows?: Array<{ dimensionValues: Array<{ value: string }>; metricValues: Array<{ value: string }> }>;
+    };
+    const pages = (await pagesResp.json()) as {
+      rows?: Array<{ dimensionValues: Array<{ value: string }>; metricValues: Array<{ value: string }> }>;
+    };
+    const devices = (await devicesResp.json()) as {
+      rows?: Array<{ dimensionValues: Array<{ value: string }>; metricValues: Array<{ value: string }> }>;
+    };
+    const sources = (await sourcesResp.json()) as {
+      rows?: Array<{ dimensionValues: Array<{ value: string }>; metricValues: Array<{ value: string }> }>;
+    };
+
+    const m = summary.rows?.[0]?.metricValues || [];
+    return {
+      configured: true,
+      optional: true,
+      measurementId: 'G-X5PB7K7H9N',
+      reportingNote: 'GA4 Data API reporting carries standard Google processing latency (not raw real-time).',
+      totals: {
+        totalUsers: Number(m[0]?.value || 0),
+        activeUsers: Number(m[1]?.value || 0),
+        sessions: Number(m[2]?.value || 0),
+        pageViews: Number(m[3]?.value || 0),
+        engagementRate: Number(m[4]?.value || 0),
+      },
+      dailySeries: (daily.rows || []).map((r) => ({
+        date: r.dimensionValues[0]?.value || '',
+        activeUsers: Number(r.metricValues[0]?.value || 0),
+        pageViews: Number(r.metricValues[1]?.value || 0),
+        sessions: Number(r.metricValues[2]?.value || 0),
+      })),
+      topPages: (pages.rows || []).map((r) => ({
+        path: r.dimensionValues[0]?.value || '/',
+        pageViews: Number(r.metricValues[0]?.value || 0),
+        activeUsers: Number(r.metricValues[1]?.value || 0),
+      })),
+      devices: (devices.rows || []).map((r) => ({
+        category: r.dimensionValues[0]?.value || 'unknown',
+        sessions: Number(r.metricValues[0]?.value || 0),
+      })),
+      sources: (sources.rows || []).map((r) => ({
+        channel: r.dimensionValues[0]?.value || 'Direct',
+        sessions: Number(r.metricValues[0]?.value || 0),
+      })),
+      error: null,
+    };
+  } catch (err) {
+    return {
+      configured: true,
+      optional: true,
+      measurementId: 'G-X5PB7K7H9N',
+      error: err instanceof Error ? err.message : 'Failed to query GA4 Data API',
+    };
+  }
+}
+
+export async function querySearchConsole(startDate: string, endDate: string) {
+  const account = parseGoogleServiceAccount();
+  if (!account.configured || !account.valid) {
+    return {
+      configured: false,
+      optional: true,
+      siteUrl: process.env.GSC_SITE_URL || 'https://nova-tools-dun.vercel.app/',
+      error: account.error || 'Google Search Console not configured',
+    };
+  }
+  const siteUrl = (process.env.GSC_SITE_URL || 'https://nova-tools-dun.vercel.app/').trim();
+  try {
+    const token = await getGoogleAccessToken(['https://www.googleapis.com/auth/webmasters.readonly']);
+    const apiUrl = `https://searchconsole.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const [queriesResp, pagesResp] = await Promise.all([
+      fetch(apiUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ startDate, endDate, dimensions: ['query'], rowLimit: 20 }),
+      }),
+      fetch(apiUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ startDate, endDate, dimensions: ['page'], rowLimit: 20 }),
+      }),
+    ]);
+    if (!queriesResp.ok) {
+      return { configured: true, optional: true, siteUrl, error: `Search Console API returned HTTP ${queriesResp.status}` };
+    }
+    const qJson = (await queriesResp.json()) as {
+      rows?: Array<{ keys: string[]; clicks: number; impressions: number; ctr: number; position: number }>;
+    };
+    const pJson = (await pagesResp.json()) as {
+      rows?: Array<{ keys: string[]; clicks: number; impressions: number; ctr: number; position: number }>;
+    };
+    return {
+      configured: true,
+      optional: true,
+      siteUrl,
+      queries: (qJson.rows || []).map((r) => ({
+        query: r.keys[0],
+        clicks: r.clicks,
+        impressions: r.impressions,
+        ctr: r.ctr,
+        position: r.position,
+      })),
+      pages: (pJson.rows || []).map((r) => ({
+        page: r.keys[0],
+        clicks: r.clicks,
+        impressions: r.impressions,
+        ctr: r.ctr,
+        position: r.position,
+      })),
+      error: null,
+    };
+  } catch (err) {
+    return {
+      configured: true,
+      optional: true,
+      siteUrl,
+      error: err instanceof Error ? err.message : 'Failed to query Search Console API',
+    };
+  }
+}
+
+export async function commitToNovaGitHub(params: {
+  filePath: string;
+  content: string;
+  commitMessage: string;
+  actorEmail: string;
+  branchName?: string;
+}): Promise<{ ok: true; commitSha: string; commitUrl: string; branch: string; deploymentRequired: boolean } | { ok: false; status: number; error: string }> {
+  const token = process.env.GITHUB_TOKEN?.trim();
+  if (!token) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'GITHUB_TOKEN is not configured on the server. Repository writes cannot be committed yet.',
+    };
+  }
+  const owner = (process.env.NOVA_GITHUB_OWNER || 'exearpan45').trim();
+  const repo = (process.env.NOVA_GITHUB_REPO || 'Nova-Tools').trim();
+  const baseBranch = (process.env.NOVA_GITHUB_BRANCH || 'main').trim();
+  const targetBranch = params.branchName || baseBranch;
+  const headers = {
+    Accept: 'application/vnd.github.v3+json',
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+    'User-Agent': 'NOVA-Control-Center/2.0',
+  };
+
+  try {
+    // If targeting a non-base branch, ensure branch exists from baseBranch HEAD
+    if (targetBranch !== baseBranch) {
+      const refResp = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(baseBranch)}`, { headers });
+      if (!refResp.ok) {
+        return { ok: false, status: 502, error: `Could not read base branch ${baseBranch} (${refResp.status})` };
+      }
+      const refData = (await refResp.json()) as { object: { sha: string } };
+      await fetch(`https://api.github.com/repos/${owner}/${repo}/git/refs`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ref: `refs/heads/${targetBranch}`, sha: refData.object.sha }),
+      });
+    }
+
+    // Fetch existing file SHA if present
+    const existingResp = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/contents/${params.filePath}?ref=${encodeURIComponent(targetBranch)}`,
+      { headers }
+    );
+    let existingSha: string | undefined;
+    if (existingResp.ok) {
+      const existingJson = (await existingResp.json()) as { sha?: string };
+      existingSha = existingJson.sha;
+    }
+
+    const putResp = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${params.filePath}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        message: params.commitMessage,
+        content: Buffer.from(params.content, 'utf8').toString('base64'),
+        branch: targetBranch,
+        ...(existingSha ? { sha: existingSha } : {}),
+      }),
+    });
+
+    if (!putResp.ok) {
+      const errDetail = (await putResp.json().catch(() => ({}))) as { message?: string };
+      const msg = errDetail.message || `GitHub commit failed (${putResp.status})`;
+      createNotification({
+        title: 'GitHub Repository Commit Failed',
+        message: `${params.filePath}: ${msg}`,
+        severity: 'error',
+        relatedType: 'github',
+        relatedId: params.filePath,
+      });
+      recordAuditLog({
+        actorId: params.actorEmail,
+        action: 'github.commit',
+        targetType: 'repository_file',
+        targetId: params.filePath,
+        result: 'failed',
+        metadata: { status: putResp.status, branch: targetBranch },
+      });
+      return { ok: false, status: putResp.status === 409 ? 409 : 502, error: msg };
+    }
+
+    const putData = (await putResp.json()) as { commit: { sha: string; html_url: string } };
+    recordAuditLog({
+      actorId: params.actorEmail,
+      action: 'github.commit',
+      targetType: 'repository_file',
+      targetId: params.filePath,
+      result: 'success',
+      metadata: { commitSha: putData.commit.sha, branch: targetBranch },
+    });
+
+    return {
+      ok: true,
+      commitSha: putData.commit.sha,
+      commitUrl: putData.commit.html_url,
+      branch: targetBranch,
+      deploymentRequired: targetBranch === baseBranch,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: err instanceof Error ? err.message : 'GitHub commit request failed.',
+    };
+  }
+}
+
+export async function sendResendEmail(params: {
+  to: string;
+  subject: string;
+  text: string;
+  replyTo?: string;
+}): Promise<{ ok: true; messageId: string } | { ok: false; status: number; error: string }> {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'RESEND_API_KEY is not configured. Reply was recorded in the admin database but email was not dispatched.',
+    };
+  }
+  const from = process.env.RESEND_FROM_EMAIL?.trim() || 'NOVA Control Center <onboarding@resend.dev>';
+  try {
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from,
+        to: [params.to],
+        reply_to: params.replyTo || process.env.RESEND_INBOX_EMAIL || 'exe.arpan45@gmail.com',
+        subject: params.subject,
+        text: params.text,
+      }),
+    });
+    const body = (await resp.json().catch(() => ({}))) as { id?: string; message?: string };
+    if (!resp.ok) {
+      return {
+        ok: false,
+        status: resp.status,
+        error: body.message || `Resend rejected email (${resp.status}).`,
+      };
+    }
+    return { ok: true, messageId: body.id || 'resend-accepted' };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: err instanceof Error ? err.message : 'Resend API request failed.',
+    };
+  }
+}

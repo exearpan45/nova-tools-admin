@@ -1,0 +1,1313 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import type { Request, Response } from 'express';
+import {
+  getDb,
+  recordAuditLog,
+  createNotification,
+  isSupabaseServerConfigured,
+} from '../db.ts';
+import type {
+  AdminCategoryRecord,
+  AdminContentRecord,
+  AdminContentRevisionRecord,
+  AdminContactMessageRecord,
+  AdminMessageReplyRecord,
+  AdminModerationActionRecord,
+  AdminAuditLogRecord,
+  AdminNotificationRecord,
+  AdminToolOverrideRecord,
+  AdminSettingRecord,
+} from '../db.ts';
+import {
+  authenticateOwner,
+  claimLocalOwner,
+  getAuthStatus,
+  getClientIp,
+  getOwnerEmail,
+  isAuthRateLimited,
+  requireOwner,
+  verifyBearerToken,
+} from '../auth.ts';
+import {
+  fetchLiveToolRatings,
+  fetchRepoRawFile,
+  getNovaSourceSnapshot,
+  runPublicWebsiteAudit,
+} from '../novaSource.ts';
+import {
+  checkAllIntegrations,
+  commitToNovaGitHub,
+  queryGa4Analytics,
+  querySearchConsole,
+  sendResendEmail,
+} from '../integrations.ts';
+import { getEnvironmentManifest } from '../env.ts';
+
+function cleanStr(val: unknown, max = 500): string {
+  return typeof val === 'string' ? val.trim().slice(0, max) : '';
+}
+
+function validSlug(slug: string): boolean {
+  return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length >= 2 && slug.length <= 100;
+}
+
+function resolveDateRange(range: string, customStart?: string, customEnd?: string): { startDate: string; endDate: string } {
+  const today = new Date();
+  const fmt = (d: Date) => d.toISOString().slice(0, 10);
+  if (range === 'today') return { startDate: 'today', endDate: 'today' };
+  if (range === '7d') return { startDate: '7daysAgo', endDate: 'today' };
+  if (range === '30d') return { startDate: '30daysAgo', endDate: 'today' };
+  if (range === '90d') return { startDate: '90daysAgo', endDate: 'today' };
+  if (range === 'custom' && customStart && customEnd && /^\d{4}-\d{2}-\d{2}$/.test(customStart) && /^\d{4}-\d{2}-\d{2}$/.test(customEnd)) {
+    return { startDate: customStart, endDate: customEnd };
+  }
+  const sevenDays = new Date(today.getTime() - 7 * 86400_000);
+  return { startDate: fmt(sevenDays), endDate: fmt(today) };
+}
+
+export function createApiRouter(): Router {
+  const router = Router();
+
+  // Health probe
+  router.get('/health', (_req: Request, res: Response) => {
+    res.json({ ok: true, service: 'nova-control-center', timestamp: new Date().toISOString() });
+  });
+
+  // Public auth status (reveals zero secrets)
+  router.get('/auth/status', (_req: Request, res: Response) => {
+    res.json(getAuthStatus());
+  });
+
+  // First-run local owner claim (only active when Supabase & ADMIN_PASSCODE are not set and no credential is claimed)
+  router.post('/auth/claim', async (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (isAuthRateLimited(ip)) {
+      res.status(429).json({ error: 'Too many authentication attempts. Please wait 15 minutes.' });
+      return;
+    }
+    const email = cleanStr(req.body?.email, 200);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    try {
+      const result = await claimLocalOwner(email, password);
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to claim owner credential.' });
+    }
+  });
+
+  // Owner sign-in
+  router.post('/auth/login', async (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (isAuthRateLimited(ip)) {
+      res.status(429).json({ error: 'Too many authentication attempts. Please wait 15 minutes.' });
+      return;
+    }
+    const email = cleanStr(req.body?.email, 200);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const result = await authenticateOwner(email, password);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ token: result.token, owner: result.owner });
+  });
+
+  // Validate current session
+  router.get('/auth/session', async (req: Request, res: Response) => {
+    const owner = await verifyBearerToken(req.headers.authorization);
+    if (!owner) {
+      res.status(401).json({ authenticated: false, error: 'Session invalid or expired.' });
+      return;
+    }
+    res.json({ authenticated: true, owner });
+  });
+
+  // Logout audit recording
+  router.post('/auth/logout', async (req: Request, res: Response) => {
+    const owner = await verifyBearerToken(req.headers.authorization);
+    if (owner) {
+      recordAuditLog({
+        actorId: owner.email,
+        action: 'auth.logout',
+        targetType: 'auth_session',
+        targetId: owner.email,
+        result: 'success',
+      });
+    }
+    res.json({ ok: true });
+  });
+
+  // Public contact intake bridge (allows Nova-Tools contact API or webhook with shared secret or disabled unless needed)
+  router.post('/contact/ingest', (req: Request, res: Response) => {
+    const ingestSecret = process.env.CONTACT_INGEST_SECRET?.trim();
+    if (!ingestSecret || req.headers['x-nova-ingest-secret'] !== ingestSecret) {
+      res.status(403).json({ error: 'Unauthorized contact ingest request.' });
+      return;
+    }
+    const category = cleanStr(req.body?.category, 60) || 'General';
+    const senderName = cleanStr(req.body?.name, 100);
+    const senderEmail = cleanStr(req.body?.email, 200).toLowerCase();
+    const message = cleanStr(req.body?.message, 5000);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(senderEmail) || message.length < 5) {
+      res.status(400).json({ error: 'Invalid contact payload.' });
+      return;
+    }
+    const id = crypto.randomUUID();
+    const ticketId = `NOVA-${id.slice(0, 8).toUpperCase()}`;
+    const now = new Date().toISOString();
+    const db = getDb();
+    db.prepare(
+      'INSERT INTO admin_contact_messages (id, ticket_id, category, sender_name, sender_email, message, status, delivery_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, ticketId, category, senderName, senderEmail, message, 'unread', 'received', now);
+    createNotification({
+      title: `New Contact Message (${ticketId})`,
+      message: `${senderName || senderEmail} sent a ${category} inquiry.`,
+      severity: 'info',
+      relatedType: 'inbox',
+      relatedId: id,
+    });
+    res.status(201).json({ ok: true, id, ticketId });
+  });
+
+  // All /api/admin/* endpoints strictly require verified owner authentication
+  const admin = Router();
+  admin.use(requireOwner);
+
+  // 1. Dashboard Overview
+  admin.get('/dashboard', async (req: Request, res: Response) => {
+    try {
+      const range = cleanStr(req.query.range, 20) || '30d';
+      const customStart = cleanStr(req.query.startDate, 20);
+      const customEnd = cleanStr(req.query.endDate, 20);
+      const { startDate, endDate } = resolveDateRange(range, customStart, customEnd);
+
+      const db = getDb();
+      const snapshot = await getNovaSourceSnapshot(false);
+      const overrides = db.prepare('SELECT * FROM admin_tool_overrides').all() as unknown as AdminToolOverrideRecord[];
+      const overrideMap = new Map(overrides.map((o) => [o.tool_id, o]));
+
+      let activeTools = 0;
+      let disabledTools = 0;
+      let archivedTools = 0;
+      const categoryCounts = new Map<string, number>();
+
+      for (const tool of snapshot.tools) {
+        const ov = overrideMap.get(tool.id);
+        const status = ov?.status || 'active';
+        if (status === 'active') activeTools++;
+        else if (status === 'disabled') disabledTools++;
+        else archivedTools++;
+        categoryCounts.set(tool.suite, (categoryCounts.get(tool.suite) || 0) + 1);
+      }
+
+      // Fetch live ratings for featured/popular tools (fast, bounded sample of 20 popular tools for dashboard summary)
+      const featuredSlugs = snapshot.tools.filter((t) => t.popular || t.featured).slice(0, 20).map((t) => t.slug);
+      const ratingsRes = await fetchLiveToolRatings(featuredSlugs);
+      const totalRatingsCount = ratingsRes.ratings.reduce((sum, r) => sum + r.count, 0);
+      const weightedSum = ratingsRes.ratings.reduce((sum, r) => sum + r.average * r.count, 0);
+      const averageRating = totalRatingsCount > 0 ? Number((weightedSum / totalRatingsCount).toFixed(2)) : null;
+
+      const unreadMessages = (
+        db.prepare("SELECT COUNT(*) as c FROM admin_contact_messages WHERE status = 'unread'").get() as { c: number }
+      ).c;
+      const unreadNotifications = (
+        db.prepare("SELECT COUNT(*) as c FROM admin_notifications WHERE status = 'unread'").get() as { c: number }
+      ).c;
+      const recentAuditLogs = db
+        .prepare('SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT 10')
+        .all() as unknown as AdminAuditLogRecord[];
+
+      const [integrations, ga4] = await Promise.all([
+        checkAllIntegrations(),
+        queryGa4Analytics(startDate, endDate),
+      ]);
+
+      res.json({
+        generatedAt: new Date().toISOString(),
+        dateRange: { range, startDate, endDate },
+        catalog: {
+          totalTools: snapshot.tools.length,
+          activeTools,
+          disabledTools,
+          archivedTools,
+          totalCategories: snapshot.suites.length,
+          totalGuides: snapshot.guides.length,
+          sitemapUrls: snapshot.sitemapUrls.length,
+          repoError: snapshot.error,
+          categoryDistribution: snapshot.suites.map((s) => ({
+            id: s.id,
+            name: s.name,
+            accentColor: s.accentColor,
+            toolCount: categoryCounts.get(s.id) || 0,
+          })),
+        },
+        ratings: {
+          source: ratingsRes.source,
+          sampledTools: ratingsRes.ratings.length,
+          totalRatings: totalRatingsCount,
+          averageRating,
+          topRated: [...ratingsRes.ratings]
+            .filter((r) => r.count > 0)
+            .sort((a, b) => b.count - a.count || b.average - a.average)
+            .slice(0, 8),
+        },
+        inbox: {
+          unreadCount: unreadMessages,
+        },
+        notifications: {
+          unreadCount: unreadNotifications,
+        },
+        analytics: ga4,
+        integrations,
+        recentActivity: recentAuditLogs,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load dashboard overview.' });
+    }
+  });
+
+  // 2. Tool Management
+  admin.get('/tools', async (_req: Request, res: Response) => {
+    const snapshot = await getNovaSourceSnapshot(false);
+    const db = getDb();
+    const overrides = db.prepare('SELECT * FROM admin_tool_overrides').all() as unknown as AdminToolOverrideRecord[];
+    const overrideMap = new Map(overrides.map((o) => [o.tool_id, o]));
+
+    const tools = snapshot.tools.map((t) => {
+      const ov = overrideMap.get(t.id);
+      const pending = ov?.pending_patch ? (JSON.parse(ov.pending_patch) as Partial<typeof t>) : {};
+      return {
+        ...t,
+        ...pending,
+        status: ov?.status || 'active',
+        visible: ov ? Boolean(ov.is_visible) : true,
+        featured: ov ? Boolean(ov.featured) : Boolean(t.featured),
+        hasPendingOverride: Boolean(ov?.pending_patch),
+        lastUpdated: ov?.updated_at || snapshot.fetchedAt,
+      };
+    });
+
+    res.json({
+      tools,
+      suites: snapshot.suites,
+      sourceSha: snapshot.sourceSha,
+      fetchedAt: snapshot.fetchedAt,
+      githubWriteConfigured: Boolean(process.env.GITHUB_TOKEN?.trim()),
+      error: snapshot.error,
+    });
+  });
+
+  admin.post('/tools/sync', async (req: Request, res: Response) => {
+    const snapshot = await getNovaSourceSnapshot(true);
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'tools.sync_github',
+      targetType: 'tool_registry',
+      targetId: `${snapshot.repoOwner}/${snapshot.repoName}`,
+      result: snapshot.error ? 'failed' : 'success',
+      metadata: { count: snapshot.tools.length, sourceSha: snapshot.sourceSha },
+    });
+    res.json({
+      ok: !snapshot.error,
+      count: snapshot.tools.length,
+      sourceSha: snapshot.sourceSha,
+      fetchedAt: snapshot.fetchedAt,
+      error: snapshot.error,
+    });
+  });
+
+  admin.patch('/tools/:toolId', async (req: Request, res: Response) => {
+    const toolId = cleanStr(req.params.toolId, 100);
+    const snapshot = await getNovaSourceSnapshot(false);
+    const existing = snapshot.tools.find((t) => t.id === toolId);
+    if (!existing) {
+      res.status(404).json({ error: `Tool "${toolId}" not found in NOVA Tools registry.` });
+      return;
+    }
+
+    const name = req.body?.name !== undefined ? cleanStr(req.body.name, 120) : existing.name;
+    const slug = req.body?.slug !== undefined ? cleanStr(req.body.slug, 100) : existing.slug;
+    const description = req.body?.description !== undefined ? cleanStr(req.body.description, 400) : existing.description;
+    const suite = req.body?.suite !== undefined ? cleanStr(req.body.suite, 40) : existing.suite;
+    const seoTitle = req.body?.seoTitle !== undefined ? cleanStr(req.body.seoTitle, 160) : existing.seoTitle;
+    const seoDescription = req.body?.seoDescription !== undefined ? cleanStr(req.body.seoDescription, 320) : existing.seoDescription;
+    const status = (req.body?.status as 'active' | 'disabled' | 'archived') || 'active';
+    const visible = req.body?.visible !== undefined ? Boolean(req.body.visible) : true;
+    const featured = req.body?.featured !== undefined ? Boolean(req.body.featured) : existing.featured;
+    const commitToGitHub = Boolean(req.body?.commitToGitHub);
+
+    if (!name || description.length < 10) {
+      res.status(400).json({ error: 'Tool name and a description of at least 10 characters are required.' });
+      return;
+    }
+    if (!validSlug(slug)) {
+      res.status(400).json({ error: 'Slug must be lowercase alphanumeric with hyphens only.' });
+      return;
+    }
+    if (snapshot.tools.some((t) => t.id !== toolId && t.slug === slug)) {
+      res.status(409).json({ error: `Duplicate slug "${slug}" already exists in the NOVA Tools registry.` });
+      return;
+    }
+    if (!['active', 'disabled', 'archived'].includes(status)) {
+      res.status(400).json({ error: 'Invalid tool status.' });
+      return;
+    }
+
+    const patchPayload = { name, slug, description, suite, seoTitle, seoDescription };
+    const db = getDb();
+    const now = new Date().toISOString();
+
+    let githubResult: Awaited<ReturnType<typeof commitToNovaGitHub>> | null = null;
+    if (commitToGitHub) {
+      // Safe, non-destructive GitHub branch commit recording the validated metadata patch manifest
+      // so production Nova-Tools toolsData.ts is never blindly mangled by regex while preserving full reviewability.
+      const manifestContent = JSON.stringify(
+        {
+          toolId,
+          updatedBy: req.owner!.email,
+          updatedAt: now,
+          changes: { ...patchPayload, status, visible, featured },
+        },
+        null,
+        2
+      );
+      githubResult = await commitToNovaGitHub({
+        filePath: `admin-patches/tools/${toolId}.json`,
+        content: manifestContent,
+        commitMessage: `chore(admin): update tool metadata for ${toolId}`,
+        actorEmail: req.owner!.email,
+        branchName: cleanStr(req.body?.branchName, 80) || 'feature/nova-control-center-updates',
+      });
+      if (!githubResult.ok) {
+        res.status(githubResult.status).json({
+          error: githubResult.error,
+          savedLocally: false,
+        });
+        return;
+      }
+    }
+
+    db.prepare(
+      `INSERT INTO admin_tool_overrides (tool_id, slug, status, is_visible, featured, pending_patch, last_synced_sha, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(tool_id) DO UPDATE SET
+         slug = excluded.slug,
+         status = excluded.status,
+         is_visible = excluded.is_visible,
+         featured = excluded.featured,
+         pending_patch = excluded.pending_patch,
+         last_synced_sha = COALESCE(excluded.last_synced_sha, admin_tool_overrides.last_synced_sha),
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at`
+    ).run(
+      toolId,
+      slug,
+      status,
+      visible ? 1 : 0,
+      featured ? 1 : 0,
+      JSON.stringify(patchPayload),
+      githubResult && githubResult.ok ? githubResult.commitSha : null,
+      req.owner!.email,
+      now
+    );
+
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'tool.update',
+      targetType: 'tool',
+      targetId: toolId,
+      result: 'success',
+      metadata: { status, visible, featured, commitToGitHub },
+    });
+
+    res.json({
+      ok: true,
+      toolId,
+      updatedAt: now,
+      githubCommit: githubResult && githubResult.ok ? githubResult : null,
+    });
+  });
+
+  // 3. Category Management
+  admin.get('/categories', async (_req: Request, res: Response) => {
+    const snapshot = await getNovaSourceSnapshot(false);
+    const db = getDb();
+    const stored = db.prepare('SELECT * FROM admin_categories ORDER BY sort_order ASC').all() as unknown as AdminCategoryRecord[];
+    const storedMap = new Map(stored.map((c) => [c.id, c]));
+
+    const toolCounts = new Map<string, number>();
+    for (const t of snapshot.tools) {
+      toolCounts.set(t.suite, (toolCounts.get(t.suite) || 0) + 1);
+    }
+
+    const categories: Array<{
+      id: string;
+      name: string;
+      description: string;
+      icon: string;
+      accentColor: string;
+      sortOrder: number;
+      visible: boolean;
+      toolCount: number;
+      isCustom: boolean;
+    }> = [];
+
+    snapshot.suites.forEach((s, index) => {
+      const ov = storedMap.get(s.id);
+      categories.push({
+        id: s.id,
+        name: ov?.name || s.name,
+        description: ov?.description || s.description,
+        icon: ov?.icon || s.icon,
+        accentColor: ov?.accent_color || s.accentColor,
+        sortOrder: ov ? ov.sort_order : index,
+        visible: ov ? Boolean(ov.is_visible) : true,
+        toolCount: toolCounts.get(s.id) || 0,
+        isCustom: false,
+      });
+      storedMap.delete(s.id);
+    });
+
+    for (const custom of storedMap.values()) {
+      categories.push({
+        id: custom.id,
+        name: custom.name,
+        description: custom.description,
+        icon: custom.icon,
+        accentColor: custom.accent_color,
+        sortOrder: custom.sort_order,
+        visible: Boolean(custom.is_visible),
+        toolCount: toolCounts.get(custom.id) || 0,
+        isCustom: true,
+      });
+    }
+
+    categories.sort((a, b) => a.sortOrder - b.sortOrder);
+    res.json({ categories });
+  });
+
+  admin.post('/categories', (req: Request, res: Response) => {
+    const id = cleanStr(req.body?.id, 60).toLowerCase();
+    const name = cleanStr(req.body?.name, 100);
+    const description = cleanStr(req.body?.description, 300);
+    const icon = cleanStr(req.body?.icon, 40) || 'Layers';
+    const accentColor = cleanStr(req.body?.accentColor, 20) || '#6366f1';
+    const sortOrder = Number(req.body?.sortOrder ?? 99);
+    const visible = req.body?.visible !== false;
+
+    if (!validSlug(id) || !name) {
+      res.status(400).json({ error: 'Valid lowercase slug ID and category name are required.' });
+      return;
+    }
+
+    const db = getDb();
+    const existing = db.prepare('SELECT id FROM admin_categories WHERE id = ?').get(id);
+    if (existing) {
+      res.status(409).json({ error: `Category "${id}" already exists.` });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    db.prepare(
+      'INSERT INTO admin_categories (id, name, description, icon, accent_color, sort_order, is_visible, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, name, description, icon, accentColor, Number.isFinite(sortOrder) ? sortOrder : 99, visible ? 1 : 0, req.owner!.email, now);
+
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'category.create',
+      targetType: 'category',
+      targetId: id,
+      result: 'success',
+    });
+
+    res.status(201).json({ ok: true, id, updatedAt: now });
+  });
+
+  admin.patch('/categories/:id', (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 60);
+    const name = cleanStr(req.body?.name, 100);
+    const description = cleanStr(req.body?.description, 300);
+    const icon = cleanStr(req.body?.icon, 40) || 'Layers';
+    const accentColor = cleanStr(req.body?.accentColor, 20) || '#6366f1';
+    const sortOrder = Number(req.body?.sortOrder ?? 0);
+    const visible = req.body?.visible !== false;
+
+    if (!name) {
+      res.status(400).json({ error: 'Category name is required.' });
+      return;
+    }
+
+    const db = getDb();
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO admin_categories (id, name, description, icon, accent_color, sort_order, is_visible, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         description = excluded.description,
+         icon = excluded.icon,
+         accent_color = excluded.accent_color,
+         sort_order = excluded.sort_order,
+         is_visible = excluded.is_visible,
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at`
+    ).run(id, name, description, icon, accentColor, Number.isFinite(sortOrder) ? sortOrder : 0, visible ? 1 : 0, req.owner!.email, now);
+
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'category.update',
+      targetType: 'category',
+      targetId: id,
+      result: 'success',
+      metadata: { sortOrder, visible },
+    });
+
+    res.json({ ok: true, id, updatedAt: now });
+  });
+
+  admin.delete('/categories/:id', async (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 60);
+    const snapshot = await getNovaSourceSnapshot(false);
+    const assignedCount = snapshot.tools.filter((t) => t.suite === id).length;
+    if (assignedCount > 0) {
+      res.status(409).json({
+        error: `Cannot delete category "${id}" because ${assignedCount} tools are currently assigned to it.`,
+      });
+      return;
+    }
+    const db = getDb();
+    const info = db.prepare('DELETE FROM admin_categories WHERE id = ?').run(id);
+    if (info.changes === 0) {
+      res.status(404).json({ error: 'Category override not found or built-in suite cannot be deleted.' });
+      return;
+    }
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'category.delete',
+      targetType: 'category',
+      targetId: id,
+      result: 'success',
+    });
+    res.json({ ok: true });
+  });
+
+  // 4. Website Analytics (GA4)
+  admin.get('/analytics', async (req: Request, res: Response) => {
+    const range = cleanStr(req.query.range, 20) || '30d';
+    const customStart = cleanStr(req.query.startDate, 20);
+    const customEnd = cleanStr(req.query.endDate, 20);
+    const { startDate, endDate } = resolveDateRange(range, customStart, customEnd);
+    const data = await queryGa4Analytics(startDate, endDate);
+    res.json({ range, startDate, endDate, ...data });
+  });
+
+  // 5. Ratings & Feedback Moderation
+  admin.get('/ratings', async (req: Request, res: Response) => {
+    const force = req.query.refresh === 'true';
+    const snapshot = await getNovaSourceSnapshot(false);
+    const allSlugs = snapshot.tools.map((t) => t.slug);
+    const ratingsData = await fetchLiveToolRatings(allSlugs, force);
+    const toolBySlug = new Map(snapshot.tools.map((t) => [t.slug, t]));
+
+    const items = ratingsData.ratings.map((r) => ({
+      slug: r.slug,
+      name: toolBySlug.get(r.slug)?.name || r.slug,
+      suite: toolBySlug.get(r.slug)?.suite || 'utility',
+      average: r.average,
+      count: r.count,
+      fetchedAt: r.fetchedAt,
+    }));
+
+    const db = getDb();
+    const moderationLog = db
+      .prepare('SELECT * FROM admin_moderation_actions ORDER BY created_at DESC LIMIT 50')
+      .all() as unknown as AdminModerationActionRecord[];
+
+    const totalVotes = items.reduce((s, i) => s + i.count, 0);
+    const weighted = items.reduce((s, i) => s + i.average * i.count, 0);
+    const overallAverage = totalVotes > 0 ? Number((weighted / totalVotes).toFixed(2)) : 0;
+
+    res.json({
+      source: ratingsData.source,
+      error: ratingsData.error,
+      overallAverage,
+      totalVotes,
+      ratedToolsCount: items.filter((i) => i.count > 0).length,
+      totalToolsCount: snapshot.tools.length,
+      items: items.sort((a, b) => b.count - a.count || b.average - a.average),
+      moderationLog,
+    });
+  });
+
+  admin.post('/ratings/moderation', (req: Request, res: Response) => {
+    const toolSlug = cleanStr(req.body?.toolSlug, 100);
+    const targetId = cleanStr(req.body?.targetId, 100) || toolSlug;
+    const action = cleanStr(req.body?.action, 20) as 'flagged' | 'hidden' | 'restored' | 'reviewed';
+    const reason = cleanStr(req.body?.reason, 300);
+
+    if (!validSlug(toolSlug) || !['flagged', 'hidden', 'restored', 'reviewed'].includes(action)) {
+      res.status(400).json({ error: 'Valid toolSlug and moderation action are required.' });
+      return;
+    }
+
+    const db = getDb();
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    db.prepare(
+      'INSERT INTO admin_moderation_actions (id, target_type, target_id, tool_slug, action, reason, actor_email, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, 'rating_entry', targetId, toolSlug, action, reason, req.owner!.email, now);
+
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: `ratings.${action}`,
+      targetType: 'tool_rating',
+      targetId: toolSlug,
+      result: 'success',
+      metadata: { reason },
+    });
+
+    res.status(201).json({ ok: true, id, createdAt: now });
+  });
+
+  // 6. Contact Inbox
+  admin.get('/inbox', (req: Request, res: Response) => {
+    const statusFilter = cleanStr(req.query.status, 20);
+    const q = cleanStr(req.query.q, 100).toLowerCase();
+    const db = getDb();
+
+    let messages = db
+      .prepare('SELECT * FROM admin_contact_messages ORDER BY created_at DESC')
+      .all() as unknown as AdminContactMessageRecord[];
+
+    if (statusFilter && ['unread', 'read', 'archived'].includes(statusFilter)) {
+      messages = messages.filter((m) => m.status === statusFilter);
+    }
+    if (q) {
+      messages = messages.filter(
+        (m) =>
+          m.sender_email.toLowerCase().includes(q) ||
+          m.sender_name.toLowerCase().includes(q) ||
+          m.message.toLowerCase().includes(q) ||
+          m.ticket_id.toLowerCase().includes(q)
+      );
+    }
+
+    const replies = db
+      .prepare('SELECT * FROM admin_message_replies ORDER BY created_at ASC')
+      .all() as unknown as AdminMessageReplyRecord[];
+    const repliesByMsg = new Map<string, AdminMessageReplyRecord[]>();
+    for (const r of replies) {
+      const arr = repliesByMsg.get(r.message_id) || [];
+      arr.push(r);
+      repliesByMsg.set(r.message_id, arr);
+    }
+
+    res.json({
+      resendConfigured: Boolean(process.env.RESEND_API_KEY?.trim()),
+      messages: messages.map((m) => ({
+        ...m,
+        replies: repliesByMsg.get(m.id) || [],
+      })),
+    });
+  });
+
+  admin.post('/inbox', (req: Request, res: Response) => {
+    const category = cleanStr(req.body?.category, 60) || 'General';
+    const senderName = cleanStr(req.body?.senderName, 100);
+    const senderEmail = cleanStr(req.body?.senderEmail, 200).toLowerCase();
+    const message = cleanStr(req.body?.message, 5000);
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(senderEmail) || message.length < 10) {
+      res.status(400).json({ error: 'Valid sender email and message (min 10 chars) are required.' });
+      return;
+    }
+
+    const db = getDb();
+    const id = crypto.randomUUID();
+    const ticketId = `NOVA-${id.slice(0, 8).toUpperCase()}`;
+    const now = new Date().toISOString();
+
+    db.prepare(
+      'INSERT INTO admin_contact_messages (id, ticket_id, category, sender_name, sender_email, message, status, delivery_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, ticketId, category, senderName, senderEmail, message, 'unread', 'logged_in_admin', now);
+
+    createNotification({
+      title: `Inbox Message Logged (${ticketId})`,
+      message: `${senderName || senderEmail} — ${category}`,
+      severity: 'info',
+      relatedType: 'inbox',
+      relatedId: id,
+    });
+
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'inbox.create',
+      targetType: 'contact_message',
+      targetId: ticketId,
+      result: 'success',
+    });
+
+    res.status(201).json({ ok: true, id, ticketId, createdAt: now });
+  });
+
+  admin.patch('/inbox/:id', (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 100);
+    const status = cleanStr(req.body?.status, 20);
+    if (!['unread', 'read', 'archived'].includes(status)) {
+      res.status(400).json({ error: 'Invalid status. Use unread, read, or archived.' });
+      return;
+    }
+    const db = getDb();
+    const info = db.prepare('UPDATE admin_contact_messages SET status = ? WHERE id = ?').run(status, id);
+    if (info.changes === 0) {
+      res.status(404).json({ error: 'Message not found.' });
+      return;
+    }
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: `inbox.mark_${status}`,
+      targetType: 'contact_message',
+      targetId: id,
+      result: 'success',
+    });
+    res.json({ ok: true });
+  });
+
+  admin.post('/inbox/:id/reply', async (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 100);
+    const subject = cleanStr(req.body?.subject, 200);
+    const body = cleanStr(req.body?.body, 5000);
+    if (!subject || body.length < 5) {
+      res.status(400).json({ error: 'Reply subject and body (min 5 chars) are required.' });
+      return;
+    }
+
+    const db = getDb();
+    const msg = db.prepare('SELECT * FROM admin_contact_messages WHERE id = ?').get(id) as
+      | AdminContactMessageRecord
+      | undefined;
+    if (!msg) {
+      res.status(404).json({ error: 'Contact message not found.' });
+      return;
+    }
+
+    const sendResult = await sendResendEmail({
+      to: msg.sender_email,
+      subject,
+      text: body,
+    });
+
+    const replyId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const deliveryStatus = sendResult.ok ? 'sent' : 'failed';
+
+    db.prepare(
+      'INSERT INTO admin_message_replies (id, message_id, subject, body, sent_by, provider, provider_message_id, delivery_status, error_detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      replyId,
+      id,
+      subject,
+      body,
+      req.owner!.email,
+      'resend',
+      sendResult.ok ? sendResult.messageId : null,
+      deliveryStatus,
+      sendResult.ok ? null : sendResult.error,
+      now
+    );
+
+    if (sendResult.ok) {
+      db.prepare('UPDATE admin_contact_messages SET status = ?, replied_at = ? WHERE id = ?').run('read', now, id);
+    }
+
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'inbox.reply',
+      targetType: 'contact_message',
+      targetId: msg.ticket_id,
+      result: sendResult.ok ? 'success' : 'failed',
+      metadata: { deliveryStatus },
+    });
+
+    if (!sendResult.ok) {
+      res.status(sendResult.status).json({
+        error: sendResult.error,
+        replyRecorded: true,
+        deliveryStatus,
+      });
+      return;
+    }
+
+    res.status(201).json({
+      ok: true,
+      replyId,
+      providerMessageId: sendResult.messageId,
+      deliveryStatus: 'sent',
+    });
+  });
+
+  // 7. Content Management System (CMS)
+  admin.get('/content', (_req: Request, res: Response) => {
+    const db = getDb();
+    const items = db.prepare('SELECT * FROM admin_content ORDER BY updated_at DESC').all() as unknown as AdminContentRecord[];
+    const revisions = db
+      .prepare('SELECT * FROM admin_content_revisions ORDER BY revision_number DESC')
+      .all() as unknown as AdminContentRevisionRecord[];
+
+    const revMap = new Map<string, AdminContentRevisionRecord[]>();
+    for (const r of revisions) {
+      const list = revMap.get(r.content_id) || [];
+      list.push(r);
+      revMap.set(r.content_id, list);
+    }
+
+    res.json({
+      githubWriteConfigured: Boolean(process.env.GITHUB_TOKEN?.trim()),
+      items: items.map((item) => ({
+        ...item,
+        featured: Boolean(item.featured),
+        revisions: revMap.get(item.id) || [],
+      })),
+    });
+  });
+
+  admin.post('/content', (req: Request, res: Response) => {
+    const title = cleanStr(req.body?.title, 180);
+    const slug = cleanStr(req.body?.slug, 100);
+    const contentType = (cleanStr(req.body?.contentType, 30) || 'announcement') as AdminContentRecord['content_type'];
+    const body = cleanStr(req.body?.body, 20000);
+    const excerpt = cleanStr(req.body?.excerpt, 300);
+    const featured = Boolean(req.body?.featured);
+
+    if (!title || !validSlug(slug) || !['announcement', 'changelog', 'page', 'guide'].includes(contentType)) {
+      res.status(400).json({ error: 'Valid title, lowercase slug, and contentType are required.' });
+      return;
+    }
+
+    const db = getDb();
+    if (db.prepare('SELECT id FROM admin_content WHERE slug = ?').get(slug)) {
+      res.status(409).json({ error: `Content slug "${slug}" already exists.` });
+      return;
+    }
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    db.prepare(
+      'INSERT INTO admin_content (id, title, slug, content_type, body, excerpt, status, featured, author, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, title, slug, contentType, body, excerpt, 'draft', featured ? 1 : 0, req.owner!.email, now, now);
+
+    db.prepare(
+      'INSERT INTO admin_content_revisions (id, content_id, revision_number, title, body, status, editor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(crypto.randomUUID(), id, 1, title, body, 'draft', req.owner!.email, now);
+
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'cms.create_draft',
+      targetType: 'content',
+      targetId: slug,
+      result: 'success',
+    });
+
+    res.status(201).json({ ok: true, id, slug, status: 'draft', createdAt: now });
+  });
+
+  admin.patch('/content/:id', (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 100);
+    const db = getDb();
+    const existing = db.prepare('SELECT * FROM admin_content WHERE id = ?').get(id) as AdminContentRecord | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Content item not found.' });
+      return;
+    }
+
+    const title = req.body?.title !== undefined ? cleanStr(req.body.title, 180) : existing.title;
+    const slug = req.body?.slug !== undefined ? cleanStr(req.body.slug, 100) : existing.slug;
+    const body = req.body?.body !== undefined ? cleanStr(req.body.body, 20000) : existing.body;
+    const excerpt = req.body?.excerpt !== undefined ? cleanStr(req.body.excerpt, 300) : existing.excerpt;
+    const featured = req.body?.featured !== undefined ? Boolean(req.body.featured) : Boolean(existing.featured);
+
+    if (!title || !validSlug(slug)) {
+      res.status(400).json({ error: 'Valid title and slug are required.' });
+      return;
+    }
+    if (db.prepare('SELECT id FROM admin_content WHERE slug = ? AND id != ?').get(slug, id)) {
+      res.status(409).json({ error: `Slug "${slug}" is already used by another content item.` });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const lastRev = db
+      .prepare('SELECT MAX(revision_number) as maxRev FROM admin_content_revisions WHERE content_id = ?')
+      .get(id) as { maxRev: number | null };
+    const nextRev = (lastRev?.maxRev || 0) + 1;
+
+    db.prepare(
+      'UPDATE admin_content SET title = ?, slug = ?, body = ?, excerpt = ?, featured = ?, updated_at = ? WHERE id = ?'
+    ).run(title, slug, body, excerpt, featured ? 1 : 0, now, id);
+
+    db.prepare(
+      'INSERT INTO admin_content_revisions (id, content_id, revision_number, title, body, status, editor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(crypto.randomUUID(), id, nextRev, title, body, existing.status, req.owner!.email, now);
+
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'cms.update_draft',
+      targetType: 'content',
+      targetId: slug,
+      result: 'success',
+      metadata: { revision: nextRev },
+    });
+
+    res.json({ ok: true, id, revision: nextRev, updatedAt: now });
+  });
+
+  admin.post('/content/:id/publish', async (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 100);
+    const db = getDb();
+    const existing = db.prepare('SELECT * FROM admin_content WHERE id = ?').get(id) as AdminContentRecord | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Content item not found.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const payload = JSON.stringify(
+      {
+        id: existing.id,
+        title: existing.title,
+        slug: existing.slug,
+        type: existing.content_type,
+        excerpt: existing.excerpt,
+        body: existing.body,
+        featured: Boolean(existing.featured),
+        author: existing.author,
+        publishedAt: now,
+      },
+      null,
+      2
+    );
+
+    const gh = await commitToNovaGitHub({
+      filePath: `public/cms/${existing.slug}.json`,
+      content: payload,
+      commitMessage: `content(cms): publish ${existing.slug}`,
+      actorEmail: req.owner!.email,
+      branchName: cleanStr(req.body?.branchName, 80) || 'feature/nova-control-center-updates',
+    });
+
+    if (!gh.ok) {
+      createNotification({
+        title: `CMS Publish Failed: ${existing.slug}`,
+        message: gh.error,
+        severity: 'error',
+        relatedType: 'cms',
+        relatedId: id,
+      });
+      res.status(gh.status).json({ error: gh.error, published: false });
+      return;
+    }
+
+    db.prepare('UPDATE admin_content SET status = ?, published_at = ?, updated_at = ?, published_commit_sha = ? WHERE id = ?').run(
+      'published',
+      now,
+      now,
+      gh.commitSha,
+      id
+    );
+
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'cms.publish',
+      targetType: 'content',
+      targetId: existing.slug,
+      result: 'success',
+      metadata: { commitSha: gh.commitSha, branch: gh.branch },
+    });
+
+    res.json({ ok: true, published: true, commitSha: gh.commitSha, commitUrl: gh.commitUrl, branch: gh.branch });
+  });
+
+  admin.post('/content/:id/unpublish', (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 100);
+    const db = getDb();
+    const existing = db.prepare('SELECT * FROM admin_content WHERE id = ?').get(id) as AdminContentRecord | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Content item not found.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    db.prepare("UPDATE admin_content SET status = 'unpublished', updated_at = ? WHERE id = ?").run(now, id);
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'cms.unpublish',
+      targetType: 'content',
+      targetId: existing.slug,
+      result: 'success',
+    });
+    res.json({ ok: true, status: 'unpublished', updatedAt: now });
+  });
+
+  admin.post('/content/:id/rollback', (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 100);
+    const revisionId = cleanStr(req.body?.revisionId, 100);
+    const db = getDb();
+    const rev = db
+      .prepare('SELECT * FROM admin_content_revisions WHERE id = ? AND content_id = ?')
+      .get(revisionId, id) as AdminContentRevisionRecord | undefined;
+    if (!rev) {
+      res.status(404).json({ error: 'Target revision not found.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const lastRev = db
+      .prepare('SELECT MAX(revision_number) as maxRev FROM admin_content_revisions WHERE content_id = ?')
+      .get(id) as { maxRev: number | null };
+    const nextRev = (lastRev?.maxRev || 0) + 1;
+
+    db.prepare('UPDATE admin_content SET title = ?, body = ?, updated_at = ? WHERE id = ?').run(rev.title, rev.body, now, id);
+    db.prepare(
+      'INSERT INTO admin_content_revisions (id, content_id, revision_number, title, body, status, editor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(crypto.randomUUID(), id, nextRev, rev.title, rev.body, 'draft', req.owner!.email, now);
+
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'cms.rollback',
+      targetType: 'content',
+      targetId: id,
+      result: 'success',
+      metadata: { restoredRevision: rev.revision_number, newRevision: nextRev },
+    });
+
+    res.json({ ok: true, restoredRevision: rev.revision_number, newRevision: nextRev });
+  });
+
+  // 8. SEO Control Center & Search Console
+  admin.get('/seo', async (req: Request, res: Response) => {
+    const range = cleanStr(req.query.range, 20) || '30d';
+    const { startDate, endDate } = resolveDateRange(range);
+    const snapshot = await getNovaSourceSnapshot(false);
+
+    const titleCount = new Map<string, string[]>();
+    const missingDescriptions: string[] = [];
+    const pageReports = snapshot.tools.map((tool) => {
+      const effectiveTitle = tool.seoTitle || `${tool.name} | NOVA Tools`;
+      const effectiveDesc = tool.seoDescription || tool.description;
+      const key = effectiveTitle.toLowerCase();
+      const arr = titleCount.get(key) || [];
+      arr.push(tool.slug);
+      titleCount.set(key, arr);
+      if (!effectiveDesc || effectiveDesc.length < 30) {
+        missingDescriptions.push(tool.slug);
+      }
+      const inSitemap = snapshot.sitemapUrls.includes(`${snapshot.publicUrl}/tools/${tool.slug}`);
+      return {
+        slug: tool.slug,
+        name: tool.name,
+        url: `${snapshot.publicUrl}/tools/${tool.slug}`,
+        seoTitle: effectiveTitle,
+        seoDescription: effectiveDesc,
+        inSitemap,
+        titleLength: effectiveTitle.length,
+        descriptionLength: effectiveDesc.length,
+        hasFaqs: tool.faqsCount > 0,
+      };
+    });
+
+    const duplicateTitles = [...titleCount.entries()]
+      .filter(([, slugs]) => slugs.length > 1)
+      .map(([title, slugs]) => ({ title, slugs }));
+
+    const today = new Date().toISOString().slice(0, 10);
+    const past = new Date(Date.now() - (startDate === '7daysAgo' ? 7 : startDate === '90daysAgo' ? 90 : 30) * 86400_000)
+      .toISOString()
+      .slice(0, 10);
+    const searchConsole = await querySearchConsole(past, today);
+
+    res.json({
+      publicUrl: snapshot.publicUrl,
+      sitemapCount: snapshot.sitemapUrls.length,
+      robotsTxt: snapshot.robotsTxt,
+      duplicateTitles,
+      missingDescriptions,
+      structuredDataDetected: snapshot.indexHtml.includes('application/ld+json'),
+      canonicalTagDetected: snapshot.indexHtml.includes('rel="canonical"'),
+      openGraphDetected: snapshot.indexHtml.includes('property="og:title"'),
+      pageReports,
+      searchConsole,
+      rangeEnd: endDate,
+    });
+  });
+
+  // 9. Full Public Website Audit
+  admin.get('/audit-public', async (_req: Request, res: Response) => {
+    const audit = await runPublicWebsiteAudit();
+    res.json(audit);
+  });
+
+  // 10. Website Settings
+  admin.get('/settings', (_req: Request, res: Response) => {
+    const db = getDb();
+    const row = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config'").get() as AdminSettingRecord | undefined;
+    res.json({
+      settings: row ? JSON.parse(row.value) : {},
+      updatedBy: row?.updated_by || null,
+      updatedAt: row?.updated_at || null,
+    });
+  });
+
+  admin.put('/settings', (req: Request, res: Response) => {
+    const incoming = req.body?.settings;
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+      res.status(400).json({ error: 'Valid settings object is required.' });
+      return;
+    }
+
+    const db = getDb();
+    const now = new Date().toISOString();
+    const sanitized = {
+      siteName: cleanStr(incoming.siteName, 100) || 'NOVA Tools',
+      siteDescription: cleanStr(incoming.siteDescription, 400),
+      publicUrl: cleanStr(incoming.publicUrl, 200) || 'https://nova-tools-dun.vercel.app',
+      logoUrl: cleanStr(incoming.logoUrl, 200),
+      contactEmail: cleanStr(incoming.contactEmail, 150) || 'exe.arpan45@gmail.com',
+      githubRepoUrl: cleanStr(incoming.githubRepoUrl, 200) || 'https://github.com/exearpan45/Nova-Tools',
+      announcementBanner: {
+        enabled: Boolean(incoming.announcementBanner?.enabled),
+        text: cleanStr(incoming.announcementBanner?.text, 240),
+        linkUrl: cleanStr(incoming.announcementBanner?.linkUrl, 200),
+      },
+      maintenanceMode: Boolean(incoming.maintenanceMode),
+      defaultTheme: ['dark', 'light', 'system'].includes(incoming.defaultTheme) ? incoming.defaultTheme : 'dark',
+      featureFlags: {
+        ratingsEnabled: incoming.featureFlags?.ratingsEnabled !== false,
+        contactFormEnabled: incoming.featureFlags?.contactFormEnabled !== false,
+        guidesEnabled: incoming.featureFlags?.guidesEnabled !== false,
+        pwaEnabled: incoming.featureFlags?.pwaEnabled !== false,
+      },
+    };
+
+    db.prepare(
+      `INSERT INTO admin_settings (key, value, is_public, updated_by, updated_at)
+       VALUES ('site_config', ?, 1, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at`
+    ).run(JSON.stringify(sanitized), req.owner!.email, now);
+
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'settings.update',
+      targetType: 'site_config',
+      targetId: 'site_config',
+      result: 'success',
+      metadata: { maintenanceMode: sanitized.maintenanceMode },
+    });
+
+    res.json({ ok: true, settings: sanitized, updatedAt: now });
+  });
+
+  // 11. Security & Audit Logs
+  admin.get('/audit', (req: Request, res: Response) => {
+    const actionFilter = cleanStr(req.query.action, 60);
+    const resultFilter = cleanStr(req.query.result, 20);
+    const db = getDb();
+    let logs = db
+      .prepare('SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT 200')
+      .all() as unknown as AdminAuditLogRecord[];
+    if (actionFilter) logs = logs.filter((l) => l.action.includes(actionFilter));
+    if (resultFilter) logs = logs.filter((l) => l.result === resultFilter);
+    res.json({ logs });
+  });
+
+  admin.get('/security', (_req: Request, res: Response) => {
+    const authStatus = getAuthStatus();
+    res.json({
+      ownerEmail: getOwnerEmail(),
+      authMode: authStatus.authMode,
+      supabaseConfigured: isSupabaseServerConfigured(),
+      rlsMigrationReady: true,
+      migrationFile: 'supabase/migrations/001_nova_control_center.sql',
+      protections: [
+        { name: 'Server-Side Owner Allowlist', status: 'active', detail: `Restricted to ${getOwnerEmail()}` },
+        { name: 'API Route Authorization Middleware', status: 'active', detail: 'Every /api/admin/* endpoint enforces Bearer verification' },
+        { name: 'Login Rate Limiting', status: 'active', detail: 'Max 12 auth requests per 15-minute window per IP' },
+        { name: 'Memory-Only Session Token', status: 'active', detail: 'Tokens kept in JS memory, never localStorage' },
+        { name: 'Secret Isolation', status: 'active', detail: 'Service-role, GitHub, Resend, and Google keys strictly server-only' },
+        {
+          name: 'PostgreSQL Row Level Security',
+          status: isSupabaseServerConfigured() ? 'ready_on_supabase' : 'migration_prepared',
+          detail: 'Owner-only RLS policies defined in 001_nova_control_center.sql',
+        },
+      ],
+    });
+  });
+
+  // 12. Integration Center
+  admin.get('/integrations', async (_req: Request, res: Response) => {
+    const integrations = await checkAllIntegrations();
+    res.json({ integrations, envManifest: getEnvironmentManifest() });
+  });
+
+  admin.post('/integrations/check', async (req: Request, res: Response) => {
+    const integrations = await checkAllIntegrations();
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'integrations.health_check',
+      targetType: 'integrations',
+      targetId: 'all',
+      result: 'success',
+    });
+    res.json({ integrations, envManifest: getEnvironmentManifest() });
+  });
+
+  // 13. Notifications
+  admin.get('/notifications', (req: Request, res: Response) => {
+    const status = cleanStr(req.query.status, 20);
+    const db = getDb();
+    let notifications = db
+      .prepare('SELECT * FROM admin_notifications ORDER BY created_at DESC LIMIT 100')
+      .all() as unknown as AdminNotificationRecord[];
+    const unreadCount = notifications.filter((n) => n.status === 'unread').length;
+    if (status && ['unread', 'read', 'archived'].includes(status)) {
+      notifications = notifications.filter((n) => n.status === status);
+    }
+    res.json({ unreadCount, notifications });
+  });
+
+  admin.patch('/notifications/:id', (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 100);
+    const status = cleanStr(req.body?.status, 20);
+    if (!['unread', 'read', 'archived'].includes(status)) {
+      res.status(400).json({ error: 'Invalid notification status.' });
+      return;
+    }
+    const db = getDb();
+    const info = db.prepare('UPDATE admin_notifications SET status = ? WHERE id = ?').run(status, id);
+    if (info.changes === 0) {
+      res.status(404).json({ error: 'Notification not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  // Also check raw file viewer helper for SEO/Audit inspection
+  admin.get('/repo-file', async (req: Request, res: Response) => {
+    const filePath = cleanStr(req.query.path, 200);
+    const allowed = ['public/robots.txt', 'public/sitemap.xml', 'vercel.json', 'public/sw.js', 'api/contact.js', 'api/ratings.js'];
+    if (!allowed.includes(filePath)) {
+      res.status(400).json({ error: 'File path is not in the inspectable allowlist.' });
+      return;
+    }
+    try {
+      const content = await fetchRepoRawFile(filePath);
+      res.json({ path: filePath, content });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to fetch repository file.' });
+    }
+  });
+
+  router.use('/admin', admin);
+  return router;
+}

@@ -1,0 +1,174 @@
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
+  parseToolsDataTs,
+  parseSuitesDataTs,
+  parseGuidesDataTs,
+} from '../server/novaSource.ts';
+import {
+  hashPassword,
+  verifyPassword,
+  isAuthRateLimited,
+  clearAuthRateLimitForTests,
+} from '../server/auth.ts';
+import { getDb, recordAuditLog, resetDbForTests } from '../server/db.ts';
+import {
+  parseGoogleServiceAccount,
+  getGa4Config,
+  getEnvironmentManifest,
+} from '../server/env.ts';
+
+test('AST registry parser extracts all 107 tools, 12 suites, and 20 guides from Nova-Tools', () => {
+  const auditDir = '/tmp/nova-tools-audit';
+  if (!fs.existsSync(auditDir)) {
+    return;
+  }
+  const tools = parseToolsDataTs(fs.readFileSync(`${auditDir}/src/data/toolsData.ts`, 'utf8'));
+  const suites = parseSuitesDataTs(fs.readFileSync(`${auditDir}/src/data/suitesData.ts`, 'utf8'));
+  const guides = parseGuidesDataTs(fs.readFileSync(`${auditDir}/src/data/guidesData.ts`, 'utf8'));
+
+  assert.equal(tools.length, 107);
+  assert.equal(suites.length, 12);
+  assert.equal(guides.length, 20);
+
+  const ids = new Set(tools.map((t) => t.id));
+  const slugs = new Set(tools.map((t) => t.slug));
+  assert.equal(ids.size, 107);
+  assert.equal(slugs.size, 107);
+});
+
+test('scrypt password hashing and verification rejects invalid passwords', () => {
+  const { hash, salt } = hashPassword('StrongOwnerPass#2026');
+  assert.equal(verifyPassword('StrongOwnerPass#2026', hash, salt), true);
+  assert.equal(verifyPassword('WrongPassword', hash, salt), false);
+});
+
+test('authentication rate limiter blocks excessive attempts per IP', () => {
+  clearAuthRateLimitForTests();
+  for (let i = 0; i < 12; i++) {
+    assert.equal(isAuthRateLimited('10.0.0.99'), false);
+  }
+  assert.equal(isAuthRateLimited('10.0.0.99'), true);
+  clearAuthRateLimitForTests();
+});
+
+test('audit logger strips sensitive keys from metadata', () => {
+  process.env.NOVA_DB_PATH = ':memory:';
+  resetDbForTests();
+  const db = getDb();
+
+  recordAuditLog({
+    actorId: 'exe.arpan45@gmail.com',
+    action: 'test.scrub',
+    targetType: 'system',
+    targetId: 'unit',
+    result: 'success',
+    metadata: {
+      safeField: 'ok',
+      githubToken: 'ghp_secret',
+      password: 'plain',
+      apiKey: 'sk-1234',
+    },
+  });
+
+  const row = db
+    .prepare("SELECT safe_metadata FROM admin_audit_logs WHERE action = 'test.scrub'")
+    .get() as { safe_metadata: string };
+  const parsed = JSON.parse(row.safe_metadata);
+  assert.equal(parsed.safeField, 'ok');
+  assert.equal(parsed.githubToken, undefined);
+  assert.equal(parsed.password, undefined);
+  assert.equal(parsed.apiKey, undefined);
+  resetDbForTests();
+});
+
+test('parseGoogleServiceAccount never calls JSON.parse when unset or empty and handles invalid input gracefully', () => {
+  const prevJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+  const prevProp = process.env.GA4_PROPERTY_ID;
+
+  try {
+    const parseSpy = mock.method(JSON, 'parse');
+
+    delete process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+    delete process.env.GA4_PROPERTY_ID;
+    let sa = parseGoogleServiceAccount();
+    assert.equal(sa.configured, false);
+    assert.equal(sa.valid, false);
+    assert.equal(sa.error, null);
+    assert.equal(parseSpy.mock.callCount(), 0);
+
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '';
+    sa = parseGoogleServiceAccount();
+    assert.equal(sa.configured, false);
+    assert.equal(sa.valid, false);
+    assert.equal(parseSpy.mock.callCount(), 0);
+
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '   \n\t  ';
+    sa = parseGoogleServiceAccount();
+    assert.equal(sa.configured, false);
+    assert.equal(sa.valid, false);
+    assert.equal(parseSpy.mock.callCount(), 0);
+
+    parseSpy.mock.restore();
+
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '{not-valid-json';
+    sa = parseGoogleServiceAccount();
+    assert.equal(sa.configured, true);
+    assert.equal(sa.valid, false);
+    assert.match(sa.error || '', /not valid JSON/i);
+
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '[]';
+    sa = parseGoogleServiceAccount();
+    assert.equal(sa.configured, true);
+    assert.equal(sa.valid, false);
+    assert.match(sa.error || '', /JSON object/i);
+
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '{}';
+    sa = parseGoogleServiceAccount();
+    assert.equal(sa.configured, true);
+    assert.equal(sa.valid, false);
+    assert.match(sa.error || '', /client_email or private_key/i);
+
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      client_email: 'ga-viewer@project.iam.gserviceaccount.com',
+      private_key: '-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----',
+    });
+    sa = parseGoogleServiceAccount();
+    assert.equal(sa.configured, true);
+    assert.equal(sa.valid, true);
+    assert.equal(sa.credentials?.client_email, 'ga-viewer@project.iam.gserviceaccount.com');
+
+    // Missing GA4_PROPERTY_ID with valid JSON still cleanly disables GA4
+    const ga4MissingProp = getGa4Config();
+    assert.equal(ga4MissingProp.enabled, false);
+    assert.equal(ga4MissingProp.message, 'Google Analytics not configured');
+
+    process.env.GA4_PROPERTY_ID = '123456789';
+    const ga4Enabled = getGa4Config();
+    assert.equal(ga4Enabled.enabled, true);
+    assert.equal(ga4Enabled.propertyId, '123456789');
+  } finally {
+    mock.restoreAll();
+    if (prevJson === undefined) delete process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+    else process.env.GOOGLE_SERVICE_ACCOUNT_JSON = prevJson;
+    if (prevProp === undefined) delete process.env.GA4_PROPERTY_ID;
+    else process.env.GA4_PROPERTY_ID = prevProp;
+  }
+});
+
+test('environment manifest marks GA4_PROPERTY_ID and GOOGLE_SERVICE_ACCOUNT_JSON as optional', () => {
+  const manifest = getEnvironmentManifest();
+  const ga4Prop = manifest.find((v) => v.name === 'GA4_PROPERTY_ID');
+  const saJson = manifest.find((v) => v.name === 'GOOGLE_SERVICE_ACCOUNT_JSON');
+
+  assert.ok(ga4Prop);
+  assert.equal(ga4Prop.optional, true);
+  assert.equal(ga4Prop.requiredAtStartup, false);
+
+  assert.ok(saJson);
+  assert.equal(saJson.optional, true);
+  assert.equal(saJson.requiredAtStartup, false);
+
+  assert.equal(manifest.some((v) => v.requiredAtStartup), false);
+});

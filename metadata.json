@@ -1,0 +1,6 @@
+{
+  "name": "NOVA Control Center",
+  "description": "Independent full-stack administration platform for NOVA Tools registry management, analytics, ratings moderation, contact inbox, CMS publishing, SEO diagnostics, and security auditing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
