@@ -1,6 +1,11 @@
-import type { VercelRequest, VercelResponse } from '@vercel/node';
+type HealthRequest = { method?: string };
+type HealthResponse = {
+  setHeader(name: string, value: string): void;
+  status(code: number): HealthResponse;
+  json(body: unknown): void;
+};
 
-export default function handler(_req: VercelRequest, res: VercelResponse) {
+export default function handler(_req: HealthRequest, res: HealthResponse) {
   res.setHeader('Cache-Control', 'no-store');
   res.status(200).json({
     ok: true,
