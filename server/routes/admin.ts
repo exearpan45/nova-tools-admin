@@ -711,7 +711,7 @@ export function createApiRouter(): Router {
     const senderName = cleanStr(req.body?.senderName, 100);
     const senderEmail = cleanStr(req.body?.senderEmail, 200).toLowerCase();
     const message = cleanStr(req.body?.message, 5000);
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(senderEmail) || message.length < 10) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(senderEmail) || message.length < 10) {
       res.status(400).json({ error: 'Valid sender email and message (min 10 characters) are required.' });
       return;
     }
