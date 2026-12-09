@@ -196,6 +196,14 @@ export function getEnvironmentManifest(): EnvVarDescriptor[] {
       configured: Boolean(process.env.RESEND_API_KEY?.trim()),
     },
     {
+      name: 'RESEND_FROM_EMAIL',
+      requiredAtStartup: false,
+      optional: true,
+      scope: 'server',
+      feature: 'Verified sender address for outgoing contact inbox replies',
+      configured: Boolean(process.env.RESEND_FROM_EMAIL?.trim()),
+    },
+    {
       name: 'GA4_PROPERTY_ID',
       requiredAtStartup: false,
       optional: true,
