@@ -103,7 +103,8 @@ export const InboxPage: React.FC = () => {
     }
   };
 
-  useEffect(() => { void load(); void loadTemplates(); }, [statusFilter]);
+  useEffect(() => { void load(); }, [statusFilter, priorityFilter, categoryFilter, replyFilter, dateFilter]);
+  useEffect(() => { void loadTemplates(); }, []);
   useEffect(() => {
     const id = window.setInterval(() => { void load(true); }, 30000);
     return () => window.clearInterval(id);
