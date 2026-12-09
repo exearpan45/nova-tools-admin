@@ -358,7 +358,7 @@ export const InboxPage: React.FC = () => {
         <section className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1322] xl:col-span-7">
           {!selected ? <div className="flex min-h-[380px] items-center justify-center text-xs text-slate-500">Select a message to inspect the conversation.</div> : <div className="space-y-5 p-4 sm:p-5">
             <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 dark:border-slate-800 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0"><div className="text-base font-semibold">{selected.subject || 'No subject'}</div><div className="mt-1 break-all text-xs text-slate-500">{selected.sender_name || 'Visitor'} · {selected.sender_email}</div><div className="mt-1 font-mono text-[11px] text-slate-400">{selected.ticket_id} · {formatDate(selected.created_at)}</div></div>
+              <div className="min-w-0"><div className="text-base font-semibold">{selected.subject || 'No subject'}</div><div className="mt-1 break-all text-xs text-slate-500">{selected.sender_name || 'Visitor'} · {selected.sender_email}</div><div className="mt-1 font-mono text-[11px] text-slate-400">{selected.ticket_id} · {formatDate(selected.created_at)} · <span className="capitalize">{selected.delivery_status.replace(/_/g, ' ')}</span></div></div>
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => updateStatus(selected.id, selected.status === 'read' ? 'unread' : 'read')} className={buttonClass}>{selected.status === 'read' ? <Mail className="h-3.5 w-3.5" /> : <MailOpen className="h-3.5 w-3.5" />}{selected.status === 'read' ? 'Mark unread' : 'Mark read'}</button>
                 <button type="button" onClick={() => updateStatus(selected.id, 'archived')} className={buttonClass}><Archive className="h-3.5 w-3.5" /> Archive</button>
@@ -370,6 +370,15 @@ export const InboxPage: React.FC = () => {
             </div>
             {selected.tags?.length > 0 && <div className="flex flex-wrap gap-1.5">{selected.tags.map((tag) => <span key={tag} className="rounded-full bg-indigo-50 px-2 py-1 text-[10px] text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">{tag}</span>)}</div>}
             <div className="whitespace-pre-wrap break-words text-sm leading-7 text-slate-800 dark:text-slate-200">{selected.message}</div>
+
+            {(selected.customer_history || []).length > 0 && <div className="space-y-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <div className="text-xs font-semibold text-slate-500">Previous conversations from this email <span className="font-normal">· {(selected.customer_history || []).length}</span></div>
+              {(selected.customer_history || []).map((item) => <div key={item.id} className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-semibold">{item.subject || item.ticket_id}</span><span className="text-[10px] text-slate-400">{formatDate(item.created_at)}</span></div>
+                <div className="mt-1 text-[10px] text-slate-500">{item.ticket_id} · {item.category} · {item.status}</div>
+                <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-slate-600 dark:text-slate-300">{item.message}</p>
+              </div>)}
+            </div>}
 
             <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
               <div className="flex items-center gap-2 text-xs font-semibold"><StickyNote className="h-4 w-4 text-amber-500" /> Private internal notes <span className="font-normal text-slate-400">· only visible in admin</span></div>
