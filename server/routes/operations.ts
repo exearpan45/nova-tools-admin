@@ -14,7 +14,7 @@ type Preferences = {
 };
 
 const DEFAULT_PREFS: Preferences = {
-  emailNotificationsEnabled: false,
+  emailNotificationsEnabled: true,
   notificationEmail: process.env.RESEND_INBOX_EMAIL?.trim() || '',
   slaHours: 24,
 };

@@ -172,7 +172,7 @@ export function createApiRouter(): Router {
   });
 
   // Public contact intake bridge (allows Nova-Tools contact API or webhook with shared secret or disabled unless needed)
-  router.post('/contact/ingest', (req: Request, res: Response) => {
+  router.post('/contact/ingest', async (req: Request, res: Response) => {
     const ingestSecret = process.env.CONTACT_INGEST_SECRET?.trim();
     if (!ingestSecret || req.headers['x-nova-ingest-secret'] !== ingestSecret) {
       res.status(403).json({ error: 'Unauthorized contact ingest request.' });
@@ -189,19 +189,45 @@ export function createApiRouter(): Router {
     const id = crypto.randomUUID();
     const ticketId = `NOVA-${id.slice(0, 8).toUpperCase()}`;
     const now = new Date().toISOString();
-    const db = getDb();
-    db.prepare(
-      'INSERT INTO admin_contact_messages (id, ticket_id, category, sender_name, sender_email, message, status, delivery_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, ticketId, category, senderName, senderEmail, message, 'unread', 'received', now);
-    createNotification({
-      title: `New Contact Message (${ticketId})`,
-      message: `${senderName || senderEmail} sent a ${category} inquiry.`,
-      severity: 'info',
-      relatedType: 'inbox',
-      relatedId: id,
-    });
-    await sendNewContactAlert({ ticketId, senderName, senderEmail, category, body: message });
-    res.status(201).json({ ok: true, id, ticketId });
+    const row = {
+      id, ticket_id: ticketId, category, subject: '', priority: 'normal', tags: [], internal_notes: [],
+      sender_name: senderName, sender_email: senderEmail, message,
+      status: 'unread', delivery_status: 'received', created_at: now,
+    };
+    try {
+      if (isSupabaseServerConfigured()) {
+        await supabaseJson('/rest/v1/admin_contact_messages', {
+          method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([row]),
+        });
+        try {
+          await supabaseJson('/rest/v1/admin_notifications', {
+            method: 'POST', headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify([{
+              id: crypto.randomUUID(), title: `New Contact Message (${ticketId})`,
+              message: `${senderName || senderEmail} sent a ${category} inquiry.`,
+              severity: 'info', related_type: 'inbox', related_id: id, status: 'unread', created_at: now,
+            }]),
+          });
+          await writeAdminAudit('public_contact_form', 'inbox.contact_ingest', 'contact_message', ticketId, { category });
+        } catch {
+          // The saved customer message remains valid even if the optional activity notification fails.
+        }
+      } else {
+        getDb().prepare(
+          'INSERT INTO admin_contact_messages (id, ticket_id, category, sender_name, sender_email, message, status, delivery_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(id, ticketId, category, senderName, senderEmail, message, 'unread', 'received', now);
+        createNotification({
+          title: `New Contact Message (${ticketId})`,
+          message: `${senderName || senderEmail} sent a ${category} inquiry.`,
+          severity: 'info', relatedType: 'inbox', relatedId: id,
+        });
+        recordAuditLog({ actorId: 'public_contact_form', action: 'inbox.contact_ingest', targetType: 'contact_message', targetId: ticketId, result: 'success' });
+      }
+      await sendNewContactAlert({ ticketId, senderName, senderEmail, category, body: message });
+      res.status(201).json({ ok: true, id, ticketId, persisted: isSupabaseServerConfigured() });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to save contact message.' });
+    }
   });
 
   // All /api/admin/* endpoints strictly require verified owner authentication
