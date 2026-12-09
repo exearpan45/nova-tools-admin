@@ -141,10 +141,29 @@ export interface ContactReply {
   created_at: string;
 }
 
+export interface ContactInternalNote {
+  id: string;
+  note: string;
+  author: string;
+  created_at: string;
+}
+
+export interface ContactReplyTemplate {
+  id: string;
+  name: string;
+  category: string;
+  subject: string;
+  body: string;
+}
+
 export interface ContactMessage {
   id: string;
   ticket_id: string;
   category: string;
+  subject: string;
+  priority: 'low' | 'normal' | 'high' | 'urgent';
+  tags: string[];
+  internal_notes: ContactInternalNote[];
   sender_name: string;
   sender_email: string;
   message: string;
