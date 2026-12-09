@@ -75,6 +75,10 @@ export interface AdminContactMessageRecord {
   id: string;
   ticket_id: string;
   category: string;
+  subject: string;
+  priority: 'low' | 'normal' | 'high' | 'urgent';
+  tags: string[] | string;
+  internal_notes: Array<{ id: string; note: string; author: string; created_at: string }> | string;
   sender_name: string;
   sender_email: string;
   message: string;
@@ -217,6 +221,10 @@ const SCHEMA_SQL = `
     sender_name TEXT NOT NULL DEFAULT '',
     sender_email TEXT NOT NULL,
     message TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    priority TEXT NOT NULL DEFAULT 'normal',
+    tags TEXT NOT NULL DEFAULT '[]',
+    internal_notes TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL DEFAULT 'unread',
     delivery_status TEXT NOT NULL DEFAULT 'received',
     replied_at TEXT,
@@ -719,6 +727,15 @@ function openSqliteOrFallback(): SqliteDbLike {
 export function getDb(): SqliteDbLike {
   if (dbInstance) return dbInstance;
   const db = openSqliteOrFallback();
+  // Additive local SQLite upgrades for installations created before inbox enhancements.
+  for (const statement of [
+    "ALTER TABLE admin_contact_messages ADD COLUMN subject TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE admin_contact_messages ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'",
+    "ALTER TABLE admin_contact_messages ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE admin_contact_messages ADD COLUMN internal_notes TEXT NOT NULL DEFAULT '[]'",
+  ]) {
+    try { db.exec(statement); } catch { /* Column already exists or memory fallback is active. */ }
+  }
 
   // Initialize structural site settings (real public NOVA Tools configuration) if empty
   const existingSettings = db.prepare('SELECT COUNT(*) as count FROM admin_settings').get() as { count: number };
