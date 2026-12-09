@@ -156,6 +156,16 @@ export interface ContactReplyTemplate {
   body: string;
 }
 
+export interface ContactHistoryItem {
+  id: string;
+  ticket_id: string;
+  subject: string;
+  category: string;
+  status: 'unread' | 'read' | 'archived';
+  created_at: string;
+  message: string;
+}
+
 export interface ContactMessage {
   id: string;
   ticket_id: string;
@@ -164,6 +174,7 @@ export interface ContactMessage {
   priority: 'low' | 'normal' | 'high' | 'urgent';
   tags: string[];
   internal_notes: ContactInternalNote[];
+  customer_history: ContactHistoryItem[];
   sender_name: string;
   sender_email: string;
   message: string;
