@@ -324,6 +324,7 @@ export async function checkAllIntegrations(): Promise<IntegrationState[]> {
 
   // 6. Resend
   const resendKey = process.env.RESEND_API_KEY?.trim();
+  const resendFromEmail = process.env.RESEND_FROM_EMAIL?.trim() || '';
   if (resendKey) {
     try {
       const resp = await fetch('https://api.resend.com/domains', {
@@ -331,23 +332,48 @@ export async function checkAllIntegrations(): Promise<IntegrationState[]> {
         signal: AbortSignal.timeout(5000),
       });
       const domainsJson = (resp.ok ? await resp.json() : null) as { data?: Array<{ name: string; status: string }> } | null;
-      const verifiedDomain = domainsJson?.data?.find((d) => d.status === 'verified');
+      const verifiedDomains = domainsJson?.data?.filter((d) => d.status === 'verified') || [];
+      const fromDomain = resendFromEmail.includes('@') ? resendFromEmail.split('@').pop()!.toLowerCase() : '';
+      const matchingDomain = verifiedDomains.find((d) => {
+        const domain = d.name.toLowerCase();
+        return fromDomain === domain || fromDomain.endsWith(`.${domain}`);
+      });
       const state: IntegrationState = {
         provider: 'resend',
         label: 'Resend Email Delivery',
         optional: true,
-        status: resp.ok ? (verifiedDomain ? 'connected' : 'partially_connected') : 'permission_denied',
+        status: !resp.ok
+          ? resp.status === 401 || resp.status === 403 ? 'permission_denied' : 'temporarily_unavailable'
+          : matchingDomain && resendFromEmail ? 'connected' : 'partially_connected',
         lastCheckedAt: now,
         lastSuccessAt: resp.ok ? now : null,
         lastSyncAt: resp.ok ? now : null,
         lastError: !resp.ok
-          ? `Resend API returned HTTP ${resp.status}`
-          : verifiedDomain
-            ? null
-            : 'Resend key valid, but no verified sending domain found (onboarding@resend.dev testing mode only).',
-        availableOperations: resp.ok ? ['Send owner notifications', 'Send inbox replies'] : [],
-        missingPermissions: verifiedDomain ? [] : ['Verified custom sending domain + RESEND_FROM_EMAIL'],
-        setupInstructions: ['Verify a sending domain in Resend and set RESEND_FROM_EMAIL.'],
+          ? resp.status === 401
+            ? 'Resend rejected RESEND_API_KEY (HTTP 401). Replace it with an active Resend API key.'
+            : resp.status === 403
+              ? 'Resend denied this API key (HTTP 403). Check that it has Sending access.'
+              : `Resend API returned HTTP ${resp.status}.`
+          : !resendFromEmail
+            ? 'Resend API key is valid, but RESEND_FROM_EMAIL is not configured.'
+            : !matchingDomain
+              ? 'Resend API key is valid, but RESEND_FROM_EMAIL must use a verified sending domain. The onboarding@resend.dev sender is test-only.'
+              : null,
+        availableOperations: resp.ok && matchingDomain && resendFromEmail
+          ? ['Send owner notifications', 'Send inbox replies']
+          : ['Inbox database persistence (email replies unavailable)'],
+        missingPermissions: !resp.ok
+          ? ['RESEND_API_KEY (active key with Sending access)']
+          : [
+              ...(!matchingDomain ? ['Verified custom sending domain matching RESEND_FROM_EMAIL'] : []),
+              ...(!resendFromEmail ? ['RESEND_FROM_EMAIL'] : []),
+            ],
+        setupInstructions: !resp.ok
+          ? ['Create an active Resend API key with Sending access and replace RESEND_API_KEY in Vercel, then redeploy.']
+          : [
+              'Verify a domain you own in Resend.',
+              'Set RESEND_FROM_EMAIL to an address on that verified domain, then redeploy.',
+            ],
       };
       saveIntegrationRecord(state);
       results.push(state);
@@ -361,9 +387,9 @@ export async function checkAllIntegrations(): Promise<IntegrationState[]> {
         lastSuccessAt: null,
         lastSyncAt: null,
         lastError: err instanceof Error ? err.message : 'Resend API unreachable',
-        availableOperations: [],
+        availableOperations: ['Inbox database persistence'],
         missingPermissions: [],
-        setupInstructions: ['Verify network access and RESEND_API_KEY.'],
+        setupInstructions: ['Verify outbound HTTPS access and RESEND_API_KEY.'],
       };
       saveIntegrationRecord(state);
       results.push(state);
@@ -377,10 +403,10 @@ export async function checkAllIntegrations(): Promise<IntegrationState[]> {
       lastCheckedAt: now,
       lastSuccessAt: null,
       lastSyncAt: null,
-      lastError: 'RESEND_API_KEY is not configured. Inbox messages are stored in the admin database; outgoing email replies require RESEND_API_KEY.',
-      availableOperations: ['Local/DB contact inbox persistence'],
+      lastError: 'RESEND_API_KEY is missing. Inbox messages remain saved, but outgoing replies are unavailable.',
+      availableOperations: ['Inbox database persistence'],
       missingPermissions: ['RESEND_API_KEY', 'RESEND_FROM_EMAIL'],
-      setupInstructions: ['Set RESEND_API_KEY and verified RESEND_FROM_EMAIL in server secrets.'],
+      setupInstructions: ['Add RESEND_API_KEY and RESEND_FROM_EMAIL to Vercel server environment variables, then redeploy.'],
     };
     saveIntegrationRecord(state);
     results.push(state);
