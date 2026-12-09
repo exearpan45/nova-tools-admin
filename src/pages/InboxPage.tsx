@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Send, Archive, MailOpen, Mail, Plus, AlertTriangle, RefreshCw, Download,
-  Search, Tag, StickyNote, Clock3, CheckSquare, Square, Save,
+  Search, Tag, StickyNote, Clock3, CheckSquare, Square, Save, Trash2,
   FileText, Inbox, MessageCircle, X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
@@ -172,12 +172,15 @@ export const InboxPage: React.FC = () => {
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not save note.'); }
   };
 
-  const bulkUpdate = async (action: 'read' | 'unread' | 'archived') => {
-    if (!selectedIds.length) return;
+  const bulkUpdate = async (action: 'read' | 'unread' | 'archived' | 'delete', targetIds: string[] = selectedIds) => {
+    if (!targetIds.length) return;
+    if (action === 'delete' && !window.confirm('Permanently delete ' + targetIds.length + ' selected message(s) and their reply history? This cannot be undone.')) return;
     try {
-      await apiRequest('/api/admin/inbox/bulk', { method: 'POST', body: JSON.stringify({ ids: selectedIds, action }) });
-      setSelectedIds([]); setFeedback(selectedIds.length + ' messages updated.'); await load(true);
-    } catch (err) { setError(err instanceof Error ? err.message : 'Bulk action failed.'); }
+      await apiRequest('/api/admin/inbox/bulk', { method: 'POST', body: JSON.stringify({ ids: targetIds, action }) });
+      setSelectedIds([]);
+      setFeedback(action === 'delete' ? targetIds.length + ' message(s) permanently deleted.' : targetIds.length + ' message(s) updated.');
+      await load(true);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Inbox bulk action failed.'); }
   };
 
   const exportCsv = () => {
@@ -337,6 +340,7 @@ export const InboxPage: React.FC = () => {
               <button type="button" onClick={() => void bulkUpdate('read')} className={buttonClass}>Mark read</button>
               <button type="button" onClick={() => void bulkUpdate('unread')} className={buttonClass}>Mark unread</button>
               <button type="button" onClick={() => void bulkUpdate('archived')} className={buttonClass}><Archive className="h-3.5 w-3.5" /> Archive</button>
+              <button type="button" onClick={() => void bulkUpdate('delete')} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-rose-200 px-3 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-300 dark:hover:bg-rose-950/30"><Trash2 className="h-3.5 w-3.5" /> Delete</button>
               <button type="button" onClick={() => setSelectedIds([])} className={buttonClass}>Clear</button>
             </div>}
           </div>
@@ -362,6 +366,7 @@ export const InboxPage: React.FC = () => {
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => updateStatus(selected.id, selected.status === 'read' ? 'unread' : 'read')} className={buttonClass}>{selected.status === 'read' ? <Mail className="h-3.5 w-3.5" /> : <MailOpen className="h-3.5 w-3.5" />}{selected.status === 'read' ? 'Mark unread' : 'Mark read'}</button>
                 <button type="button" onClick={() => updateStatus(selected.id, 'archived')} className={buttonClass}><Archive className="h-3.5 w-3.5" /> Archive</button>
+                <button type="button" onClick={() => void bulkUpdate('delete', [selected.id])} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-rose-200 px-3 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-300 dark:hover:bg-rose-950/30"><Trash2 className="h-3.5 w-3.5" /> Delete</button>
               </div>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
