@@ -64,6 +64,30 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
     loadTools();
   }, []);
 
+  const handleQuickStatus = async (tool: NovaTool) => {
+    const nextStatus = tool.status === 'active' ? 'disabled' : 'active';
+    setError(null);
+    try {
+      await apiRequest(`/api/admin/tools/${encodeURIComponent(tool.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: tool.name,
+          slug: tool.slug,
+          description: tool.description,
+          suite: tool.suite,
+          seoTitle: tool.seoTitle,
+          seoDescription: tool.seoDescription,
+          status: nextStatus,
+          visible: tool.visible,
+          featured: tool.featured,
+        }),
+      });
+      await loadTools();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update tool availability.');
+    }
+  };
+
   const handleSyncFromGitHub = async () => {
     setSyncing(true);
     try {
@@ -296,6 +320,14 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
                         >
                           <ExternalLink className="h-3 w-3" /> Preview
                         </a>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickStatus(tool)}
+                          aria-label={tool.status === 'active' ? `Disable ${tool.name}` : `Enable ${tool.name}`}
+                          className={`h-8 px-2.5 rounded-md text-white inline-flex items-center gap-1 cursor-pointer ${tool.status === 'active' ? 'bg-amber-600 hover:bg-amber-500' : 'bg-emerald-600 hover:bg-emerald-500'}`}
+                        >
+                          {tool.status === 'active' ? 'Disable' : 'Enable'}
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditor(tool)}
