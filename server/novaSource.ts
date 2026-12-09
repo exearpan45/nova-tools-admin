@@ -494,60 +494,73 @@ export async function fetchLiveToolRatings(
 }> {
   if (!forceRefresh && cachedRatings.size > 0 && Date.now() - ratingsCacheTimestamp < CACHE_TTL_MS) {
     return {
-      ratings: slugs.map((s) => cachedRatings.get(s)).filter((r): r is NovaRatingSummary => Boolean(r)),
-      source: 'public_api',
+      ratings: slugs.map((slug) => cachedRatings.get(slug) || {
+        slug, average: 0, count: 0, fetchedAt: new Date(ratingsCacheTimestamp).toISOString(),
+      }),
+      source: process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ? 'supabase' : 'public_api',
       error: null,
     };
   }
 
-  // Respectful batched fetch of public NOVA ratings endpoint
-  const results: NovaRatingSummary[] = [];
-  const batchSize = 20;
-  const voterId = '00000000-0000-4000-8000-000000000000';
-  let failureCount = 0;
-
-  for (let i = 0; i < slugs.length; i += batchSize) {
-    const batch = slugs.slice(i, i + batchSize);
-    const settled = await Promise.all(
-      batch.map(async (slug) => {
-        try {
-          const resp = await fetch(
-            `https://nova-tools-dun.vercel.app/api/ratings?slug=${encodeURIComponent(slug)}&voterId=${voterId}`,
-            { signal: AbortSignal.timeout(timeoutMs) }
-          );
-          if (!resp.ok) {
-            failureCount++;
-            return null;
-          }
-          const data = (await resp.json()) as { average?: number; count?: number };
-          return {
-            slug,
-            average: Number(data.average || 0),
-            count: Number(data.count || 0),
-            fetchedAt: new Date().toISOString(),
-          };
-        } catch {
-          failureCount++;
-          return null;
-        }
-      })
-    );
-    for (const item of settled) {
-      if (item) {
-        results.push(item);
-        cachedRatings.set(item.slug, item);
+  const url = process.env.SUPABASE_URL?.trim().replace(/\/$/, '');
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (url && key) {
+    try {
+      const response = await fetch(`${url}/rest/v1/tool_ratings?select=tool_slug,rating&limit=10000`, {
+        headers: { apikey: key, Authorization: `Bearer ${key}`, 'Cache-Control': 'no-store' },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!response.ok) {
+        const detail = await response.text();
+        throw new Error(`Ratings table returned HTTP ${response.status}: ${detail.slice(0, 240)}`);
       }
+      const rows = await response.json() as Array<{ tool_slug: string; rating: number }>;
+      const totals = new Map<string, { sum: number; count: number }>();
+      for (const row of rows) {
+        if (!row || typeof row.tool_slug !== 'string') continue;
+        const current = totals.get(row.tool_slug) || { sum: 0, count: 0 };
+        current.sum += Number(row.rating) || 0;
+        current.count += 1;
+        totals.set(row.tool_slug, current);
+      }
+      const fetchedAt = new Date().toISOString();
+      cachedRatings.clear();
+      const ratings = slugs.map((slug) => {
+        const total = totals.get(slug) || { sum: 0, count: 0 };
+        const item = { slug, average: total.count ? Number((total.sum / total.count).toFixed(2)) : 0, count: total.count, fetchedAt };
+        cachedRatings.set(slug, item);
+        return item;
+      });
+      ratingsCacheTimestamp = Date.now();
+      return { ratings, source: 'supabase', error: null };
+    } catch (error) {
+      return { ratings: [], source: 'unavailable', error: error instanceof Error ? error.message : 'Unable to read shared ratings data.' };
     }
   }
 
-  if (results.length > 0) {
-    ratingsCacheTimestamp = Date.now();
+  const results: NovaRatingSummary[] = [];
+  const batchSize = 12;
+  const voterId = '00000000-0000-4000-8000-000000000000';
+  let failureCount = 0;
+  for (let i = 0; i < Math.min(slugs.length, 36); i += batchSize) {
+    const batch = slugs.slice(i, i + batchSize);
+    const settled = await Promise.all(batch.map(async (slug) => {
+      try {
+        const response = await fetch(`https://nova-tools-dun.vercel.app/api/ratings?slug=${encodeURIComponent(slug)}&voterId=${voterId}`, {
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!response.ok) { failureCount++; return null; }
+        const data = await response.json() as { average?: number; count?: number };
+        return { slug, average: Number(data.average || 0), count: Number(data.count || 0), fetchedAt: new Date().toISOString() };
+      } catch { failureCount++; return null; }
+    }));
+    for (const item of settled) if (item) { results.push(item); cachedRatings.set(item.slug, item); }
   }
-
+  if (results.length) ratingsCacheTimestamp = Date.now();
   return {
     ratings: results,
-    source: results.length > 0 ? 'public_api' : 'unavailable',
-    error: failureCount > 0 ? `${failureCount} rating lookups failed or timed out.` : null,
+    source: results.length ? 'public_api' : 'unavailable',
+    error: failureCount ? `${failureCount} rating lookups failed or timed out.` : null,
   };
 }
 

@@ -127,10 +127,10 @@ export const Layout: React.FC<LayoutProps> = ({
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-[#070B14] text-slate-900 dark:text-slate-100 overflow-x-hidden">
+    <div className="h-dvh min-h-dvh min-w-0 flex overflow-hidden bg-slate-50 dark:bg-[#070B14] text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0D1322] transition-all duration-200 ${
+        className={`hidden lg:flex h-dvh sticky top-0 flex-col shrink-0 border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0D1322] transition-all duration-200 ${
           collapsed ? 'w-[72px]' : 'w-[256px]'
         }`}
       >
@@ -208,7 +208,7 @@ export const Layout: React.FC<LayoutProps> = ({
       )}
 
       {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-dvh overflow-y-auto overscroll-contain">
         <header className="h-16 shrink-0 border-b border-slate-200 dark:border-slate-800/80 bg-white/85 dark:bg-[#0D1322]/85 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -344,7 +344,7 @@ export const Layout: React.FC<LayoutProps> = ({
           </div>
         </header>
 
-        <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 lg:px-8 py-6">
+        <main className="flex-1 min-h-[calc(100dvh-4rem)] max-w-[1440px] w-full mx-auto px-4 lg:px-8 py-6">
           {children}
         </main>
       </div>
