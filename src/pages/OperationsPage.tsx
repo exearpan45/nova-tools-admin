@@ -21,7 +21,7 @@ type Customer = {
 type Audit = { id: string; actor_id: string; action: string; target_type: string; target_id: string; result: string; created_at: string };
 type Preferences = { emailNotificationsEnabled: boolean; notificationEmail: string; slaHours: number };
 type Overview = {
-  stats: { total: number; open: number; overdue: number; dueSoon: number; resolved: number; averageResponseMs: number | null; satisfactionAverage: number | null; satisfactionResponses: number; satisfactionInvites: number; resolutionRate: number };
+  stats: { total: number; last7Messages: number; last30Messages: number; dailyActivity: Array<{ date: string; count: number }>; categories: Record<string, number>; open: number; overdue: number; dueSoon: number; resolved: number; averageResponseMs: number | null; satisfactionAverage: number | null; satisfactionResponses: number; satisfactionInvites: number; resolutionRate: number };
   messages: Ticket[]; audit: Audit[]; satisfaction: Array<{ id: string; ticket_id: string; rating: number | null; submitted_at: string | null }>;
   preferences: Preferences; generatedAt: string;
 };
@@ -284,12 +284,37 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ globalQuery = ''
       {tab === 'analytics' && stats && <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {[
           ['Total tickets', stats.total, 'All saved support conversations'],
+          ['Last 7 days', stats.last7Messages, 'New messages in the past week'],
+          ['Last 30 days', stats.last30Messages, 'New messages in the past month'],
           ['Average response', duration(stats.averageResponseMs), 'First recorded reply time'],
           ['Resolution rate', stats.resolutionRate + '%', 'Resolved tickets / total tickets'],
           ['SLA overdue', stats.overdue, 'Open tickets past their deadline'],
           ['CSAT average', stats.satisfactionAverage ?? '—', 'Average customer score out of 5'],
           ['CSAT responses', stats.satisfactionResponses, 'Completed customer feedback forms'],
         ].map(([label, value, note]) => <div key={String(label)} className={panel + ' p-5'}><div className="text-xs text-slate-500">{label}</div><div className="mt-2 text-3xl font-semibold tabular-nums">{value}</div><div className="mt-2 text-xs text-slate-400">{note}</div></div>)}
+        <div className={panel + ' p-5 sm:col-span-2 xl:col-span-3'}>
+          <h2 className="font-semibold">Daily message activity</h2>
+          <p className="mt-1 text-xs text-slate-500">New contact messages over the last seven days.</p>
+          <div className="mt-5 grid grid-cols-7 gap-2">
+            {stats.dailyActivity.map((day) => <div key={day.date} className="min-w-0 text-center">
+              <div className="flex h-28 items-end justify-center rounded-lg bg-slate-50 px-1 pb-1 dark:bg-[#080D18]">
+                <div title={day.count + ' messages'} className="w-full max-w-8 rounded-t-md bg-indigo-500" style={{ height: (Math.max(4, day.count / Math.max(1, ...stats.dailyActivity.map((d) => d.count)) * 100)) + '%' }} />
+              </div>
+              <div className="mt-2 text-[10px] text-slate-500">{new Date(day.date + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short' })}</div>
+              <div className="text-xs font-semibold tabular-nums">{day.count}</div>
+            </div>)}
+          </div>
+          <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
+            <h3 className="text-sm font-semibold">Category breakdown</h3>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {Object.entries(stats.categories).sort((a, b) => b[1] - a[1]).map(([category, count]) => <div key={category}>
+                <div className="flex justify-between gap-3 text-xs"><span className="truncate text-slate-500">{category}</span><strong>{count}</strong></div>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><div className="h-full rounded-full bg-indigo-500" style={{ width: (count / Math.max(1, stats.total) * 100) + '%' }} /></div>
+              </div>)}
+              {!Object.keys(stats.categories).length && <p className="text-xs text-slate-500">No category data yet.</p>}
+            </div>
+          </div>
+        </div>
         <div className={panel + ' p-5 sm:col-span-2 xl:col-span-3'}><h2 className="font-semibold">Workflow distribution</h2><div className="mt-4 grid gap-3 sm:grid-cols-4">{stages.map((s) => <div key={s.id} className="rounded-xl bg-slate-50 p-3 dark:bg-[#080D18]"><div className="text-xs text-slate-500">{s.label}</div><div className="mt-1 text-2xl font-semibold">{grouped[s.id].length}</div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div className="h-full rounded-full bg-indigo-500" style={{ width: (board.length ? grouped[s.id].length / board.length * 100 : 0) + '%' }} /></div></div>)}</div></div>
       </div>}
 

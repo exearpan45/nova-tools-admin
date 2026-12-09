@@ -187,9 +187,27 @@ export function createOperationsRouter(): Router {
         ? Number((submitted.reduce((sum, r) => sum + Number(r.rating), 0) / submitted.length).toFixed(2))
         : null;
       const open = enriched.filter((m) => m.workflow_stage !== 'resolved');
+      const nowMs = Date.now();
+      const last7Messages = messages.filter((m) => nowMs - new Date(m.created_at).getTime() <= 7 * 86400_000).length;
+      const last30Messages = messages.filter((m) => nowMs - new Date(m.created_at).getTime() <= 30 * 86400_000).length;
+      const dailyActivity = Array.from({ length: 7 }, (_, index) => {
+        const date = new Date();
+        date.setDate(date.getDate() - (6 - index));
+        const key = date.toISOString().slice(0, 10);
+        return { date: key, count: messages.filter((m) => m.created_at.slice(0, 10) === key).length };
+      });
+      const categories = messages.reduce<Record<string, number>>((counts, message) => {
+        const category = String(message.category || 'General');
+        counts[category] = (counts[category] || 0) + 1;
+        return counts;
+      }, {});
       res.json({
         stats: {
           total: messages.length,
+          last7Messages,
+          last30Messages,
+          dailyActivity,
+          categories,
           open: open.length,
           overdue: open.filter((m) => m.sla_state === 'overdue').length,
           dueSoon: open.filter((m) => m.sla_state === 'due_soon').length,
