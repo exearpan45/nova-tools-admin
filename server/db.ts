@@ -531,6 +531,15 @@ class MemoryDbFallback implements SqliteDbLike {
           });
           return { changes: 1 };
         }
+        if (sql.startsWith('DELETE FROM admin_contact_messages WHERE id = ?')) {
+          const id = params[0];
+          const messages = getRows('admin_contact_messages');
+          const before = messages.length;
+          tables.set('admin_contact_messages', messages.filter((r) => r.id !== id));
+          const replies = getRows('admin_message_replies');
+          tables.set('admin_message_replies', replies.filter((r) => r.message_id !== id));
+          return { changes: before - getRows('admin_contact_messages').length };
+        }
         if (sql.startsWith('UPDATE admin_contact_messages SET status = ?, subject = ?, priority = ?, tags = ? WHERE id = ?')) {
           const item = getRows('admin_contact_messages').find((r) => r.id === params[4]);
           if (!item) return { changes: 0 };

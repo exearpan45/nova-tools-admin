@@ -227,6 +227,22 @@ test('contact inbox persists messages, updates status, and records Resend failur
   };
   const msg = inboxData.messages.find((m) => m.id === id)!;
   assert.equal(msg.replies[0].delivery_status, 'failed');
+
+  const deleteResp = await fetch(`${baseUrl}/api/admin/inbox/bulk`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids: [id], action: 'delete' }),
+  });
+  assert.equal(deleteResp.status, 200);
+  const deleteData = (await deleteResp.json()) as { ok: boolean; deleted: number };
+  assert.equal(deleteData.ok, true);
+  assert.equal(deleteData.deleted, 1);
+
+  const afterDelete = await fetch(`${baseUrl}/api/admin/inbox`, {
+    headers: { Authorization: `Bearer ${ownerToken}` },
+  });
+  const afterDeleteData = (await afterDelete.json()) as { messages: Array<{ id: string }> };
+  assert.equal(afterDeleteData.messages.some((item) => item.id === id), false);
 });
 
 test('settings persist and audit logs record administrative operations', async () => {

@@ -933,20 +933,34 @@ export function createApiRouter(): Router {
   admin.post('/inbox/bulk', async (req: Request, res: Response) => {
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((id: unknown) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 100) : [];
     const action = cleanStr(req.body?.action, 20);
-    if (!ids.length || !['read', 'unread', 'archived'].includes(action)) {
-      res.status(400).json({ error: 'Select messages and choose read, unread, or archived.' }); return;
+    if (!ids.length || !['read', 'unread', 'archived', 'delete'].includes(action)) {
+      res.status(400).json({ error: 'Select messages and choose read, unread, archived, or delete.' }); return;
     }
     try {
       if (isSupabaseServerConfigured()) {
-        await supabaseJson('/rest/v1/admin_contact_messages?id=in.(' + ids.join(',') + ')', {
-          method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: action }),
-        });
+        await supabaseJson('/rest/v1/admin_contact_messages?id=in.(' + ids.join(',') + ')', action === 'delete'
+          ? { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
+          : { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: action }) });
       } else {
-        const update = getDb().prepare('UPDATE admin_contact_messages SET status = ? WHERE id = ?');
-        for (const id of ids) update.run(action, id);
+        const db = getDb();
+        if (action === 'delete') {
+          const remove = db.prepare('DELETE FROM admin_contact_messages WHERE id = ?');
+          for (const id of ids) remove.run(id);
+        } else {
+          const update = db.prepare('UPDATE admin_contact_messages SET status = ? WHERE id = ?');
+          for (const id of ids) update.run(action, id);
+        }
       }
-      recordAuditLog({ actorId: req.owner!.email, action: 'inbox.bulk_' + action, targetType: 'contact_message', targetId: 'bulk', result: 'success', metadata: { count: ids.length } });
-      res.json({ ok: true, updated: ids.length });
+      recordAuditLog({
+        actorId: req.owner!.email,
+        action: action === 'delete' ? 'inbox.bulk_delete' : 'inbox.bulk_' + action,
+        targetType: 'contact_message',
+        targetId: 'bulk',
+        result: 'success',
+        metadata: { count: ids.length },
+      });
+      await writeAdminAudit(req.owner!.email, action === 'delete' ? 'inbox.bulk_delete' : 'inbox.bulk_' + action, 'contact_message', 'bulk', { count: ids.length });
+      res.json(action === 'delete' ? { ok: true, deleted: ids.length } : { ok: true, updated: ids.length });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to update selected messages.' });
     }
