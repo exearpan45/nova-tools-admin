@@ -2,30 +2,9 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
-import { createApiRouter } from './server/routes/admin.ts';
-import { getDb } from './server/db.ts';
+import { createApp } from './server/app.ts';
 
-export function createApp() {
-  getDb();
-  const app = express();
-  app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
-
-  app.use((_req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    next();
-  });
-
-  app.use('/api', createApiRouter());
-
-  // Unmatched API routes must always return JSON 404
-  app.use('/api', (_req, res) => {
-    res.status(404).json({ error: 'API endpoint not found.' });
-  });
-
-  return app;
-}
+export { createApp };
 
 async function startServer() {
   const app = createApp();

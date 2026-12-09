@@ -275,3 +275,42 @@ test('missing or invalid GA4_PROPERTY_ID and GOOGLE_SERVICE_ACCOUNT_JSON disable
   process.env.GA4_PROPERTY_ID = '';
   process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '';
 });
+
+test('dashboard endpoint and Vercel serverless /api/index.ts handler serve /api/admin/dashboard cleanly', async () => {
+  const dashResp = await fetch(`${baseUrl}/api/admin/dashboard?range=30d`, {
+    headers: { Authorization: `Bearer ${ownerToken}` },
+  });
+  assert.equal(dashResp.status, 200);
+  const dashData = (await dashResp.json()) as {
+    catalog: { totalTools: number; categoryDistribution: unknown[] };
+    ratings: { topRated: unknown[] };
+    integrations: unknown[];
+    analytics: { configured: boolean };
+  };
+  assert.ok(dashData.catalog.totalTools >= 100);
+  assert.ok(Array.isArray(dashData.catalog.categoryDistribution));
+  assert.ok(Array.isArray(dashData.ratings.topRated));
+  assert.ok(Array.isArray(dashData.integrations));
+  assert.equal(dashData.analytics.configured, false);
+
+  const { default: vercelHandler } = await import('../api/index.ts');
+  const handlerServer = http.createServer((req, res) => vercelHandler(req as never, res as never));
+  await new Promise<void>((resolve) => handlerServer.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = (handlerServer.address() as { port: number }).port;
+    const hResp = await fetch(`http://127.0.0.1:${port}/api/health`);
+    assert.equal(hResp.status, 200);
+    const hJson = (await hResp.json()) as { ok: boolean; persistence: { ready: boolean } };
+    assert.equal(hJson.ok, true);
+    assert.equal(hJson.persistence.ready, true);
+
+    const vDash = await fetch(`http://127.0.0.1:${port}/api/admin/dashboard?range=30d`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(vDash.status, 200);
+    const vDashJson = (await vDash.json()) as { catalog: { totalTools: number } };
+    assert.ok(vDashJson.catalog.totalTools >= 100);
+  } finally {
+    await new Promise<void>((resolve) => handlerServer.close(() => resolve()));
+  }
+});

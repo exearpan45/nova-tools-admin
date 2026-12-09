@@ -3,6 +3,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import {
   getDb,
+  getDbDiagnostics,
   recordAuditLog,
   createNotification,
   isSupabaseServerConfigured,
@@ -71,7 +72,17 @@ export function createApiRouter(): Router {
 
   // Health probe
   router.get('/health', (_req: Request, res: Response) => {
-    res.json({ ok: true, service: 'nova-control-center', timestamp: new Date().toISOString() });
+    const authStatus = getAuthStatus();
+    res.json({
+      ok: true,
+      service: 'nova-control-center',
+      timestamp: new Date().toISOString(),
+      persistence: getDbDiagnostics(),
+      auth: {
+        supabaseConfigured: authStatus.supabaseConfigured,
+        sessionSecretConfigured: authStatus.sessionSecretConfigured,
+      },
+    });
   });
 
   // Public auth status (reveals zero secrets)
@@ -183,7 +194,20 @@ export function createApiRouter(): Router {
       const { startDate, endDate } = resolveDateRange(range, customStart, customEnd);
 
       const db = getDb();
-      const snapshot = await getNovaSourceSnapshot(false);
+
+      // Run catalog snapshot, integration health checks, and GA4 query concurrently so
+      // serverless functions finish well within Vercel's timeout budget.
+      const [snapshot, integrations, ga4] = await Promise.all([
+        getNovaSourceSnapshot(false),
+        checkAllIntegrations().catch(() => []),
+        queryGa4Analytics(startDate, endDate).catch((err) => ({
+          configured: false,
+          optional: true,
+          measurementId: 'G-X5PB7K7H9N',
+          error: err instanceof Error ? err.message : 'Google Analytics not configured',
+        })),
+      ]);
+
       const overrides = db.prepare('SELECT * FROM admin_tool_overrides').all() as unknown as AdminToolOverrideRecord[];
       const overrideMap = new Map(overrides.map((o) => [o.tool_id, o]));
 
@@ -201,9 +225,13 @@ export function createApiRouter(): Router {
         categoryCounts.set(tool.suite, (categoryCounts.get(tool.suite) || 0) + 1);
       }
 
-      // Fetch live ratings for featured/popular tools (fast, bounded sample of 20 popular tools for dashboard summary)
-      const featuredSlugs = snapshot.tools.filter((t) => t.popular || t.featured).slice(0, 20).map((t) => t.slug);
-      const ratingsRes = await fetchLiveToolRatings(featuredSlugs);
+      // Fast bounded sample of up to 10 popular/featured tools with a 2.8s timeout for dashboard overview
+      const featuredSlugs = snapshot.tools.filter((t) => t.popular || t.featured).slice(0, 10).map((t) => t.slug);
+      const ratingsRes = await fetchLiveToolRatings(featuredSlugs, false, 2800).catch(() => ({
+        ratings: [],
+        source: 'unavailable' as const,
+        error: 'Ratings lookup timed out.',
+      }));
       const totalRatingsCount = ratingsRes.ratings.reduce((sum, r) => sum + r.count, 0);
       const weightedSum = ratingsRes.ratings.reduce((sum, r) => sum + r.average * r.count, 0);
       const averageRating = totalRatingsCount > 0 ? Number((weightedSum / totalRatingsCount).toFixed(2)) : null;
@@ -217,11 +245,6 @@ export function createApiRouter(): Router {
       const recentAuditLogs = db
         .prepare('SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT 10')
         .all() as unknown as AdminAuditLogRecord[];
-
-      const [integrations, ga4] = await Promise.all([
-        checkAllIntegrations(),
-        queryGa4Analytics(startDate, endDate),
-      ]);
 
       res.json({
         generatedAt: new Date().toISOString(),

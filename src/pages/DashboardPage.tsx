@@ -103,7 +103,7 @@ export const DashboardPage: React.FC<{ onNavigate: (s: AdminSection) => void }> 
 
   if (!data) return null;
 
-  const ga4Connected = data.analytics.configured && !data.analytics.error;
+  const ga4Connected = Boolean(data.analytics?.configured && !data.analytics?.error);
 
   return (
     <div className="space-y-6">
@@ -259,7 +259,7 @@ export const DashboardPage: React.FC<{ onNavigate: (s: AdminSection) => void }> 
             </button>
           </div>
           <TrendLineChart
-            data={(data.analytics.dailySeries || []).map((d) => ({
+            data={(data.analytics?.dailySeries || []).map((d) => ({
               label: d.date,
               primary: d.pageViews,
               secondary: d.activeUsers,
@@ -282,7 +282,7 @@ export const DashboardPage: React.FC<{ onNavigate: (s: AdminSection) => void }> 
             </button>
           </div>
           <HorizontalBarChart
-            rows={[...data.catalog.categoryDistribution]
+            rows={[...(data.catalog?.categoryDistribution || [])]
               .sort((a, b) => b.toolCount - a.toolCount)
               .slice(0, 8)
               .map((c) => ({
@@ -309,7 +309,7 @@ export const DashboardPage: React.FC<{ onNavigate: (s: AdminSection) => void }> 
             </button>
           </div>
           <HorizontalBarChart
-            rows={data.ratings.topRated.map((r) => ({
+            rows={(data.ratings?.topRated || []).map((r) => ({
               label: r.slug,
               sublabel: `${r.average.toFixed(1)}★`,
               value: r.count,
@@ -332,7 +332,7 @@ export const DashboardPage: React.FC<{ onNavigate: (s: AdminSection) => void }> 
             </button>
           </div>
           <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
-            {data.integrations.map((intg) => (
+            {(data.integrations || []).map((intg) => (
               <div key={intg.provider} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                 <span className="font-medium truncate">{intg.label}</span>
                 <span className="inline-flex items-center gap-1.5 shrink-0 font-mono text-[11px]">

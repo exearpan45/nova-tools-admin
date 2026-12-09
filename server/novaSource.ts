@@ -100,7 +100,10 @@ export async function fetchRepoRawFile(filePath: string): Promise<string> {
   const { owner, repo, branch } = getRepoConfig();
   if (process.env.GITHUB_TOKEN?.trim()) {
     const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${filePath}?ref=${encodeURIComponent(branch)}`;
-    const resp = await fetch(apiUrl, { headers: githubHeaders() });
+    const resp = await fetch(apiUrl, {
+      headers: githubHeaders(),
+      signal: AbortSignal.timeout(5000),
+    });
     if (resp.ok) {
       const json = (await resp.json()) as { content?: string; encoding?: string };
       if (json.content && json.encoding === 'base64') {
@@ -109,7 +112,10 @@ export async function fetchRepoRawFile(filePath: string): Promise<string> {
     }
   }
   const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(branch)}/${filePath}`;
-  const resp = await fetch(rawUrl, { headers: { 'User-Agent': 'NOVA-Control-Center/2.0' } });
+  const resp = await fetch(rawUrl, {
+    headers: { 'User-Agent': 'NOVA-Control-Center/2.0' },
+    signal: AbortSignal.timeout(5000),
+  });
   if (!resp.ok) {
     throw new Error(`Failed to fetch ${filePath} from GitHub (${resp.status})`);
   }
@@ -416,6 +422,7 @@ export async function getNovaSourceSnapshot(forceRefresh = false): Promise<NovaS
         fetchRepoRawFile('inventory.json').catch(() => '[]'),
         fetch(`https://api.github.com/repos/${owner}/${repo}/branches/${encodeURIComponent(branch)}`, {
           headers: githubHeaders(),
+          signal: AbortSignal.timeout(5000),
         })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null),
@@ -476,7 +483,11 @@ export async function getNovaSourceSnapshot(forceRefresh = false): Promise<NovaS
   }
 }
 
-export async function fetchLiveToolRatings(slugs: string[], forceRefresh = false): Promise<{
+export async function fetchLiveToolRatings(
+  slugs: string[],
+  forceRefresh = false,
+  timeoutMs = 4000
+): Promise<{
   ratings: NovaRatingSummary[];
   source: 'public_api' | 'supabase' | 'unavailable';
   error: string | null;
@@ -491,7 +502,7 @@ export async function fetchLiveToolRatings(slugs: string[], forceRefresh = false
 
   // Respectful batched fetch of public NOVA ratings endpoint
   const results: NovaRatingSummary[] = [];
-  const batchSize = 12;
+  const batchSize = 20;
   const voterId = '00000000-0000-4000-8000-000000000000';
   let failureCount = 0;
 
@@ -502,7 +513,7 @@ export async function fetchLiveToolRatings(slugs: string[], forceRefresh = false
         try {
           const resp = await fetch(
             `https://nova-tools-dun.vercel.app/api/ratings?slug=${encodeURIComponent(slug)}&voterId=${voterId}`,
-            { signal: AbortSignal.timeout(6000) }
+            { signal: AbortSignal.timeout(timeoutMs) }
           );
           if (!resp.ok) {
             failureCount++;

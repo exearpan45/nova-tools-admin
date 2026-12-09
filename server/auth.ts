@@ -18,7 +18,36 @@ declare global {
   }
 }
 
-const SESSION_SECRET = process.env.ADMIN_SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+let ephemeralRandomSecret: string | null = null;
+
+function getSessionSecret(): string {
+  const explicit = process.env.ADMIN_SESSION_SECRET?.trim();
+  if (explicit) return explicit;
+
+  // In serverless deployments (e.g., Vercel), derive a consistent signing key from
+  // existing high-entropy server secrets so multi-instance requests validate each other.
+  const entropyMaterial = [
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(),
+    process.env.ADMIN_PASSCODE?.trim(),
+    process.env.GITHUB_TOKEN?.trim(),
+    process.env.RESEND_API_KEY?.trim(),
+  ]
+    .filter(Boolean)
+    .join(':');
+
+  if (entropyMaterial) {
+    return crypto
+      .createHmac('sha256', 'nova-control-center-session-derivation-v1')
+      .update(entropyMaterial)
+      .digest('hex');
+  }
+
+  if (!ephemeralRandomSecret) {
+    ephemeralRandomSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return ephemeralRandomSecret;
+}
+
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 // Rate limiting for login/claim endpoints: max 10 attempts per 15 min per IP
@@ -54,7 +83,7 @@ export function clearAuthRateLimitForTests(): void {
 
 function signSessionToken(payload: AuthenticatedOwner): string {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }
 
@@ -64,7 +93,7 @@ export function verifySessionToken(token: string): AuthenticatedOwner | null {
   const [encoded, sig] = parts;
   if (!encoded || !sig) return null;
 
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
   const sigBuf = Buffer.from(sig);
   const expectedBuf = Buffer.from(expectedSig);
   if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
@@ -97,6 +126,7 @@ export function verifyPassword(password: string, storedHash: string, salt: strin
 export function getAuthStatus(): {
   supabaseConfigured: boolean;
   envPasscodeConfigured: boolean;
+  sessionSecretConfigured: boolean;
   localOwnerClaimed: boolean;
   setupRequired: boolean;
   authMode: 'supabase' | 'env_passcode' | 'local_claim';
@@ -104,6 +134,7 @@ export function getAuthStatus(): {
 } {
   const supabaseConfigured = isSupabaseServerConfigured();
   const envPasscodeConfigured = Boolean(process.env.ADMIN_PASSCODE?.trim());
+  const sessionSecretConfigured = Boolean(process.env.ADMIN_SESSION_SECRET?.trim());
   const db = getDb();
   const claimed = db
     .prepare('SELECT email FROM admin_owner_credential WHERE email = ?')
@@ -120,6 +151,7 @@ export function getAuthStatus(): {
   return {
     supabaseConfigured,
     envPasscodeConfigured,
+    sessionSecretConfigured,
     localOwnerClaimed: Boolean(claimed),
     setupRequired,
     authMode,
