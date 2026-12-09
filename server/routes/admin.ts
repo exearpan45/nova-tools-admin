@@ -45,6 +45,7 @@ import {
   sendResendEmail,
 } from '../integrations.ts';
 import { getEnvironmentManifest } from '../env.ts';
+import { sendNewContactAlert } from './operations.ts';
 
 function cleanStr(val: unknown, max = 500): string {
   return typeof val === 'string' ? val.trim().slice(0, max) : '';
@@ -199,6 +200,7 @@ export function createApiRouter(): Router {
       relatedType: 'inbox',
       relatedId: id,
     });
+    void sendNewContactAlert({ ticketId, senderName, senderEmail, category, body: message });
     res.status(201).json({ ok: true, id, ticketId });
   });
 
@@ -890,8 +892,13 @@ export function createApiRouter(): Router {
       if (!['low', 'normal', 'high', 'urgent'].includes(priority)) { res.status(400).json({ error: 'Invalid priority.' }); return; }
       if (!tags) { res.status(400).json({ error: 'Tags must be an array.' }); return; }
       if (isSupabaseServerConfigured()) {
+        const updatePayload: Record<string, unknown> = { status, subject, priority, tags };
+        if (req.body?.status !== undefined) {
+          updatePayload.workflow_stage = status === 'archived' ? 'resolved' : status === 'read' ? 'in_progress' : 'new';
+          updatePayload.resolved_at = status === 'archived' ? new Date().toISOString() : null;
+        }
         await supabaseJson('/rest/v1/admin_contact_messages?id=eq.' + encodeURIComponent(id), {
-          method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status, subject, priority, tags }),
+          method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(updatePayload),
         });
       } else {
         const info = getDb().prepare('UPDATE admin_contact_messages SET status = ?, subject = ?, priority = ?, tags = ? WHERE id = ?')

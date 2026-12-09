@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { createApiRouter } from '../server/routes/admin.ts';
+import { createOperationsRouter } from '../server/routes/operations.ts';
 import { getDb, resetDbForTests } from '../server/db.ts';
 
 const CHROMIUM_BIN =
@@ -84,6 +85,7 @@ async function runBrowserE2E() {
   const app = express();
   app.use(express.json());
   app.use('/api', createApiRouter());
+  app.use('/api', createOperationsRouter());
   const distDir = path.resolve(process.cwd(), 'dist');
   app.use(express.static(distDir));
   app.get('*', (_req, res) => res.sendFile(path.join(distDir, 'index.html')));
@@ -173,6 +175,15 @@ async function runBrowserE2E() {
     })()`);
     const toolsText = await waitForBodyText('107 tools synced', 10000);
     assert.ok(toolsText.includes('107 tools synced'), 'Tool Catalog should display 107 synced tools');
+
+    // Operations Centre route renders and stays usable even when optional Supabase
+    // operations are unavailable in the isolated browser test environment.
+    await cdp.eval(`(() => {
+      const btn = [...document.querySelectorAll('nav button')].find(b => b.textContent.includes('Operations Centre'));
+      btn.click();
+    })()`);
+    const operationsText = await waitForBodyText('Support command centre', 10000);
+    assert.ok(operationsText.includes('Kanban board'), 'Operations Centre should expose the workflow tabs');
 
     // Mobile 390x844 layout check
     await cdp.send('Emulation.setDeviceMetricsOverride', {

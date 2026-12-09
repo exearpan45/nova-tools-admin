@@ -37,11 +37,28 @@ test.after(async () => {
 });
 
 test('unauthenticated requests to /api/admin/* are rejected with 401', async () => {
-  const endpoints = ['/api/admin/dashboard', '/api/admin/tools', '/api/admin/settings', '/api/admin/inbox'];
+  const endpoints = ['/api/admin/dashboard', '/api/admin/tools', '/api/admin/settings', '/api/admin/inbox', '/api/admin/ops/overview', '/api/admin/ops/board', '/api/admin/ops/customers', '/api/admin/ops/backup'];
   for (const ep of endpoints) {
     const resp = await fetch(`${baseUrl}${ep}`);
     assert.equal(resp.status, 401, `${ep} should require auth`);
   }
+});
+
+
+test('Operations Suite is owner-protected, rejects invalid public feedback, and fails closed without Supabase', async () => {
+  const invalidFeedback = await fetch(`${baseUrl}/api/support/feedback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'invalid', rating: 5 }),
+  });
+  assert.equal(invalidFeedback.status, 400);
+
+  const unavailable = await fetch(`${baseUrl}/api/admin/ops/overview`, {
+    headers: { Authorization: `Bearer ${ownerToken}` },
+  });
+  assert.equal(unavailable.status, 503);
+  const body = (await unavailable.json()) as { error: string };
+  assert.match(body.error, /requires the connected Supabase database/i);
 });
 
 test('owner claim rejects non-owner email and short passwords, then succeeds for owner', async () => {
