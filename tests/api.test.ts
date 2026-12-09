@@ -45,22 +45,6 @@ test('unauthenticated requests to /api/admin/* are rejected with 401', async () 
 });
 
 
-test('Operations Suite is owner-protected, rejects invalid public feedback, and fails closed without Supabase', async () => {
-  const invalidFeedback = await fetch(`${baseUrl}/api/support/feedback`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: 'invalid', rating: 5 }),
-  });
-  assert.equal(invalidFeedback.status, 400);
-
-  const unavailable = await fetch(`${baseUrl}/api/admin/ops/overview`, {
-    headers: { Authorization: `Bearer ${ownerToken}` },
-  });
-  assert.equal(unavailable.status, 503);
-  const body = (await unavailable.json()) as { error: string };
-  assert.match(body.error, /requires the connected Supabase database/i);
-});
-
 test('owner claim rejects non-owner email and short passwords, then succeeds for owner', async () => {
   const nonOwner = await fetch(`${baseUrl}/api/auth/claim`, {
     method: 'POST',
@@ -93,6 +77,22 @@ test('owner claim rejects non-owner email and short passwords, then succeeds for
     body: JSON.stringify({ email: 'exe.arpan45@gmail.com', password: 'OwnerTestPassword#2026' }),
   });
   assert.equal(secondClaim.status, 400);
+});
+
+test('Operations Suite is owner-protected, rejects invalid public feedback, and fails closed without Supabase', async () => {
+  const invalidFeedback = await fetch(`${baseUrl}/api/support/feedback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'invalid', rating: 5 }),
+  });
+  assert.equal(invalidFeedback.status, 400);
+
+  const unavailable = await fetch(`${baseUrl}/api/admin/ops/overview`, {
+    headers: { Authorization: `Bearer ${ownerToken}` },
+  });
+  assert.equal(unavailable.status, 503);
+  const body = (await unavailable.json()) as { error: string };
+  assert.match(body.error, /requires the connected Supabase database/i);
 });
 
 test('login rejects non-owner (403) and wrong password (401), accepts owner (200)', async () => {

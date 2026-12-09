@@ -82,7 +82,7 @@ export default function App() {
     setOwner(null);
   };
 
-  if (window.location.pathname === '/feedback') return <PublicFeedbackPage />;
+  if (window.location.pathname === '/feedback') return <Suspense fallback={<PageLoader />}><PublicFeedbackPage /></Suspense>;
 
   if (!owner) {
     return (
