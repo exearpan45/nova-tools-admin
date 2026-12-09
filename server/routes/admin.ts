@@ -692,10 +692,31 @@ export function createApiRouter(): Router {
   });
 
   // 6. Contact Inbox
+  const readInboxMessage = async (id: string): Promise<AdminContactMessageRecord | undefined> => {
+    if (isSupabaseServerConfigured()) {
+      const rows = await supabaseJson<AdminContactMessageRecord[]>('/rest/v1/admin_contact_messages?id=eq.' + encodeURIComponent(id) + '&select=*&limit=1');
+      return rows[0];
+    }
+    return getDb().prepare('SELECT * FROM admin_contact_messages WHERE id = ?').get(id) as AdminContactMessageRecord | undefined;
+  };
+
+  const parseJsonList = <T,>(value: unknown): T[] => {
+    if (Array.isArray(value)) return value as T[];
+    if (typeof value === 'string') {
+      try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed as T[] : []; }
+      catch { return []; }
+    }
+    return [];
+  };
+
   admin.get('/inbox', async (req: Request, res: Response) => {
     try {
       const statusFilter = cleanStr(req.query.status, 20);
-      const q = cleanStr(req.query.q, 100).toLowerCase();
+      const categoryFilter = cleanStr(req.query.category, 60).toLowerCase();
+      const priorityFilter = cleanStr(req.query.priority, 20);
+      const replyFilter = cleanStr(req.query.replied, 20);
+      const dateFilter = cleanStr(req.query.date, 20);
+      const q = cleanStr(req.query.q, 120).toLowerCase();
       const db = getDb();
       const messages = isSupabaseServerConfigured()
         ? await supabaseJson<AdminContactMessageRecord[]>('/rest/v1/admin_contact_messages?select=*&order=created_at.desc')
@@ -703,21 +724,57 @@ export function createApiRouter(): Router {
       const replies = isSupabaseServerConfigured()
         ? await supabaseJson<AdminMessageReplyRecord[]>('/rest/v1/admin_message_replies?select=*&order=created_at.asc')
         : db.prepare('SELECT * FROM admin_message_replies ORDER BY created_at ASC').all() as unknown as AdminMessageReplyRecord[];
-      const filtered = messages.filter((message) => {
-        if (statusFilter && ['unread', 'read', 'archived'].includes(statusFilter) && message.status !== statusFilter) return false;
-        if (!q) return true;
-        return message.sender_email.toLowerCase().includes(q) ||
-          message.sender_name.toLowerCase().includes(q) ||
-          message.message.toLowerCase().includes(q) || message.ticket_id.toLowerCase().includes(q);
-      });
       const repliesByMessage = new Map<string, AdminMessageReplyRecord[]>();
       for (const reply of replies) {
         const list = repliesByMessage.get(reply.message_id) || [];
         list.push(reply); repliesByMessage.set(reply.message_id, list);
       }
+      const normalized = messages.map((message) => ({
+        ...message,
+        subject: message.subject || '',
+        priority: message.priority || 'normal',
+        tags: parseJsonList<string>(message.tags),
+        internal_notes: parseJsonList(message.internal_notes),
+        replies: repliesByMessage.get(message.id) || [],
+      }));
+      const filtered = normalized.filter((message) => {
+        if (statusFilter && statusFilter !== 'all' && ['unread', 'read', 'archived'].includes(statusFilter) && message.status !== statusFilter) return false;
+        if (categoryFilter && message.category.toLowerCase() !== categoryFilter) return false;
+        if (priorityFilter && priorityFilter !== 'all' && message.priority !== priorityFilter) return false;
+        const hasReply = message.replies.some((reply) => reply.delivery_status === 'sent');
+        if (replyFilter === 'replied' && !hasReply) return false;
+        if (replyFilter === 'waiting' && hasReply) return false;
+        if (dateFilter === 'today' && message.created_at.slice(0, 10) !== new Date().toISOString().slice(0, 10)) return false;
+        if (dateFilter === '7d' && new Date(message.created_at).getTime() < Date.now() - 7 * 86400_000) return false;
+        if (dateFilter === '30d' && new Date(message.created_at).getTime() < Date.now() - 30 * 86400_000) return false;
+        if (!q) return true;
+        return [message.sender_email, message.sender_name, message.subject, message.message, message.ticket_id, ...message.tags]
+          .some((value) => String(value || '').toLowerCase().includes(q));
+      });
+      const responseTimes = normalized.filter((message) => message.replied_at)
+        .map((message) => Math.max(0, new Date(message.replied_at!).getTime() - new Date(message.created_at).getTime()))
+        .filter(Number.isFinite);
+      const categoryCounts = normalized.reduce<Record<string, number>>((acc, message) => {
+        acc[message.category] = (acc[message.category] || 0) + 1; return acc;
+      }, {});
+      const dailyActivity = Array.from({ length: 7 }, (_, index) => {
+        const date = new Date(); date.setDate(date.getDate() - (6 - index));
+        const key = date.toISOString().slice(0, 10);
+        return { date: key, count: normalized.filter((message) => message.created_at.slice(0, 10) === key).length };
+      });
       res.json({
         resendConfigured: Boolean(process.env.RESEND_API_KEY?.trim()),
-        messages: filtered.map((message) => ({ ...message, replies: repliesByMessage.get(message.id) || [] })),
+        messages: filtered,
+        stats: {
+          total: normalized.length,
+          unread: normalized.filter((m) => m.status === 'unread').length,
+          urgent: normalized.filter((m) => m.priority === 'urgent' && m.status !== 'archived').length,
+          waiting: normalized.filter((m) => !m.replies.some((reply) => reply.delivery_status === 'sent') && m.status !== 'archived').length,
+          replied: normalized.filter((m) => m.replies.some((reply) => reply.delivery_status === 'sent')).length,
+          averageResponseMs: responseTimes.length ? Math.round(responseTimes.reduce((a, b) => a + b, 0) / responseTimes.length) : null,
+          categories: categoryCounts,
+          dailyActivity,
+        },
         persistence: isSupabaseServerConfigured() ? 'supabase' : 'local-preview',
       });
     } catch (err) {
@@ -725,30 +782,80 @@ export function createApiRouter(): Router {
     }
   });
 
+  admin.get('/inbox/templates', async (_req: Request, res: Response) => {
+    try {
+      let value: unknown;
+      if (isSupabaseServerConfigured()) {
+        const rows = await supabaseJson<Array<{ value: unknown }>>('/rest/v1/admin_settings?key=eq.inbox_reply_templates&select=value&limit=1');
+        value = rows[0]?.value;
+      } else {
+        const row = getDb().prepare('SELECT * FROM admin_settings WHERE key = ?').get('inbox_reply_templates') as AdminSettingRecord | undefined;
+        value = row?.value;
+      }
+      const parsed = typeof value === 'string' ? (() => { try { return JSON.parse(value); } catch { return []; } })() : value;
+      res.json({ templates: Array.isArray(parsed) ? parsed : [] });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to load reply templates.' });
+    }
+  });
+
+  admin.put('/inbox/templates', async (req: Request, res: Response) => {
+    const incoming = Array.isArray(req.body?.templates) ? req.body.templates.slice(0, 30) : null;
+    if (!incoming) { res.status(400).json({ error: 'Templates must be an array.' }); return; }
+    const templates = incoming.map((item: Record<string, unknown>) => ({
+      id: cleanStr(item.id, 80) || crypto.randomUUID(),
+      name: cleanStr(item.name, 80),
+      category: cleanStr(item.category, 60) || 'General',
+      subject: cleanStr(item.subject, 180),
+      body: cleanStr(item.body, 3000),
+    })).filter((item: { name: string; subject: string; body: string }) => item.name && item.subject && item.body.length >= 5);
+    const now = new Date().toISOString();
+    try {
+      if (isSupabaseServerConfigured()) {
+        await supabaseJson('/rest/v1/admin_settings?on_conflict=key', {
+          method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify([{ key: 'inbox_reply_templates', value: templates, is_public: false, updated_by: req.owner!.email, updated_at: now }]),
+        });
+      } else {
+        getDb().prepare('INSERT INTO admin_settings (key, value, is_public, updated_by, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, is_public=excluded.is_public, updated_by=excluded.updated_by, updated_at=excluded.updated_at')
+          .run('inbox_reply_templates', JSON.stringify(templates), 0, req.owner!.email, now);
+      }
+      recordAuditLog({ actorId: req.owner!.email, action: 'inbox.templates_update', targetType: 'inbox_templates', targetId: 'reply_templates', result: 'success', metadata: { count: templates.length } });
+      res.json({ ok: true, templates });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to save reply templates.' });
+    }
+  });
+
   admin.post('/inbox', async (req: Request, res: Response) => {
     const category = cleanStr(req.body?.category, 60) || 'General';
+    const subject = cleanStr(req.body?.subject, 180);
+    const priority = cleanStr(req.body?.priority, 20) || 'normal';
+    const tags = Array.isArray(req.body?.tags) ? req.body.tags.map((tag: unknown) => cleanStr(tag, 32)).filter(Boolean).slice(0, 10) : [];
     const senderName = cleanStr(req.body?.senderName, 100);
     const senderEmail = cleanStr(req.body?.senderEmail, 200).toLowerCase();
     const message = cleanStr(req.body?.message, 5000);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(senderEmail) || message.length < 10) {
-      res.status(400).json({ error: 'Valid sender email and message (min 10 characters) are required.' });
-      return;
+      res.status(400).json({ error: 'Valid sender email and message (min 10 characters) are required.' }); return;
+    }
+    if (!['low', 'normal', 'high', 'urgent'].includes(priority)) {
+      res.status(400).json({ error: 'Priority must be low, normal, high, or urgent.' }); return;
     }
     try {
       const id = crypto.randomUUID();
-      const ticketId = `NOVA-${id.slice(0, 8).toUpperCase()}`;
+      const ticketId = 'NOVA-' + id.slice(0, 8).toUpperCase();
       const now = new Date().toISOString();
-      const row = { id, ticket_id: ticketId, category, sender_name: senderName, sender_email: senderEmail, message, status: 'unread', delivery_status: 'logged_in_admin', created_at: now };
+      const row = { id, ticket_id: ticketId, category, subject, priority, tags, internal_notes: [], sender_name: senderName, sender_email: senderEmail, message, status: 'unread', delivery_status: 'logged_in_admin', created_at: now };
       if (isSupabaseServerConfigured()) {
         await supabaseJson('/rest/v1/admin_contact_messages', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([row]) });
       } else {
-        getDb().prepare('INSERT INTO admin_contact_messages (id, ticket_id, category, sender_name, sender_email, message, status, delivery_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(id, ticketId, category, senderName, senderEmail, message, 'unread', 'logged_in_admin', now);
+        getDb().prepare('INSERT INTO admin_contact_messages (id, ticket_id, category, sender_name, sender_email, message, subject, priority, tags, internal_notes, status, delivery_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(id, ticketId, category, senderName, senderEmail, message, subject, priority, JSON.stringify(tags), JSON.stringify([]), 'unread', 'logged_in_admin', now);
       }
       if (isSupabaseServerConfigured()) {
-        await supabaseJson('/rest/v1/admin_notifications', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([{ id: crypto.randomUUID(), title: `Inbox Message Logged (${ticketId})`, message: `${senderName || senderEmail} — ${category}`, severity: 'info', related_type: 'inbox', related_id: id, status: 'unread', created_at: now }]) });
+        await supabaseJson('/rest/v1/admin_notifications', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([{ id: crypto.randomUUID(), title: 'Inbox Message Logged (' + ticketId + ')', message: (senderName || senderEmail) + ' — ' + category, severity: 'info', related_type: 'inbox', related_id: id, status: 'unread', created_at: now }]) });
       } else {
-        createNotification({ title: `Inbox Message Logged (${ticketId})`, message: `${senderName || senderEmail} — ${category}`, severity: 'info', relatedType: 'inbox', relatedId: id });
+        createNotification({ title: 'Inbox Message Logged (' + ticketId + ')', message: (senderName || senderEmail) + ' — ' + category, severity: 'info', relatedType: 'inbox', relatedId: id });
       }
       recordAuditLog({ actorId: req.owner!.email, action: 'inbox.create', targetType: 'contact_message', targetId: ticketId, result: 'success' });
       await writeAdminAudit(req.owner!.email, 'inbox.create', 'contact_message', ticketId);
@@ -760,26 +867,78 @@ export function createApiRouter(): Router {
 
   admin.patch('/inbox/:id', async (req: Request, res: Response) => {
     const id = cleanStr(req.params.id, 100);
-    const status = cleanStr(req.body?.status, 20);
-    if (!['unread', 'read', 'archived'].includes(status)) {
-      res.status(400).json({ error: 'Invalid status. Use unread, read, or archived.' });
-      return;
-    }
     try {
+      const existing = await readInboxMessage(id);
+      if (!existing) { res.status(404).json({ error: 'Message not found.' }); return; }
+      const status = req.body?.status !== undefined ? cleanStr(req.body.status, 20) : existing.status;
+      const priority = req.body?.priority !== undefined ? cleanStr(req.body.priority, 20) : (existing.priority || 'normal');
+      const subject = req.body?.subject !== undefined ? cleanStr(req.body.subject, 180) : (existing.subject || '');
+      const tags = req.body?.tags !== undefined
+        ? (Array.isArray(req.body.tags) ? req.body.tags.map((tag: unknown) => cleanStr(tag, 32)).filter(Boolean).slice(0, 10) : null)
+        : parseJsonList<string>(existing.tags);
+      if (!['unread', 'read', 'archived'].includes(status)) { res.status(400).json({ error: 'Invalid message status.' }); return; }
+      if (!['low', 'normal', 'high', 'urgent'].includes(priority)) { res.status(400).json({ error: 'Invalid priority.' }); return; }
+      if (!tags) { res.status(400).json({ error: 'Tags must be an array.' }); return; }
       if (isSupabaseServerConfigured()) {
-        const rows = await supabaseJson<Array<{ id: string }>>(`/rest/v1/admin_contact_messages?id=eq.${encodeURIComponent(id)}&select=id`, {
-          method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ status }),
+        await supabaseJson('/rest/v1/admin_contact_messages?id=eq.' + encodeURIComponent(id), {
+          method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status, subject, priority, tags }),
         });
-        if (!rows.length) { res.status(404).json({ error: 'Message not found.' }); return; }
       } else {
-        const info = getDb().prepare('UPDATE admin_contact_messages SET status = ? WHERE id = ?').run(status, id);
+        const info = getDb().prepare('UPDATE admin_contact_messages SET status = ?, subject = ?, priority = ?, tags = ? WHERE id = ?')
+          .run(status, subject, priority, JSON.stringify(tags), id);
         if (info.changes === 0) { res.status(404).json({ error: 'Message not found.' }); return; }
       }
-      recordAuditLog({ actorId: req.owner!.email, action: `inbox.mark_${status}`, targetType: 'contact_message', targetId: id, result: 'success' });
-      await writeAdminAudit(req.owner!.email, `inbox.mark_${status}`, 'contact_message', id);
+      recordAuditLog({ actorId: req.owner!.email, action: 'inbox.update', targetType: 'contact_message', targetId: id, result: 'success', metadata: { status, priority, tagsCount: tags.length } });
+      await writeAdminAudit(req.owner!.email, 'inbox.update', 'contact_message', id, { status, priority, tagsCount: tags.length });
       res.json({ ok: true });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to update message.' });
+    }
+  });
+
+  admin.post('/inbox/:id/notes', async (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 100);
+    const noteText = cleanStr(req.body?.note, 2000);
+    if (noteText.length < 2) { res.status(400).json({ error: 'Internal note must contain at least 2 characters.' }); return; }
+    try {
+      const existing = await readInboxMessage(id);
+      if (!existing) { res.status(404).json({ error: 'Message not found.' }); return; }
+      const notes = parseJsonList<{ id: string; note: string; author: string; created_at: string }>(existing.internal_notes);
+      const note = { id: crypto.randomUUID(), note: noteText, author: req.owner!.email, created_at: new Date().toISOString() };
+      notes.push(note);
+      if (isSupabaseServerConfigured()) {
+        await supabaseJson('/rest/v1/admin_contact_messages?id=eq.' + encodeURIComponent(id), {
+          method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ internal_notes: notes }),
+        });
+      } else {
+        getDb().prepare('UPDATE admin_contact_messages SET internal_notes = ? WHERE id = ?').run(JSON.stringify(notes), id);
+      }
+      recordAuditLog({ actorId: req.owner!.email, action: 'inbox.note_add', targetType: 'contact_message', targetId: id, result: 'success' });
+      res.status(201).json({ ok: true, note });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to save internal note.' });
+    }
+  });
+
+  admin.post('/inbox/bulk', async (req: Request, res: Response) => {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((id: unknown) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 100) : [];
+    const action = cleanStr(req.body?.action, 20);
+    if (!ids.length || !['read', 'unread', 'archived'].includes(action)) {
+      res.status(400).json({ error: 'Select messages and choose read, unread, or archived.' }); return;
+    }
+    try {
+      if (isSupabaseServerConfigured()) {
+        await supabaseJson('/rest/v1/admin_contact_messages?id=in.(' + ids.join(',') + ')', {
+          method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: action }),
+        });
+      } else {
+        const update = getDb().prepare('UPDATE admin_contact_messages SET status = ? WHERE id = ?');
+        for (const id of ids) update.run(action, id);
+      }
+      recordAuditLog({ actorId: req.owner!.email, action: 'inbox.bulk_' + action, targetType: 'contact_message', targetId: 'bulk', result: 'success', metadata: { count: ids.length } });
+      res.json({ ok: true, updated: ids.length });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to update selected messages.' });
     }
   });
 
@@ -788,14 +947,10 @@ export function createApiRouter(): Router {
     const subject = cleanStr(req.body?.subject, 200);
     const body = cleanStr(req.body?.body, 5000);
     if (!subject || body.length < 5) {
-      res.status(400).json({ error: 'Reply subject and body (min 5 characters) are required.' });
-      return;
+      res.status(400).json({ error: 'Reply subject and body (min 5 characters) are required.' }); return;
     }
     try {
-      const found = isSupabaseServerConfigured()
-        ? await supabaseJson<AdminContactMessageRecord[]>(`/rest/v1/admin_contact_messages?id=eq.${encodeURIComponent(id)}&select=*&limit=1`)
-        : [getDb().prepare('SELECT * FROM admin_contact_messages WHERE id = ?').get(id) as AdminContactMessageRecord | undefined].filter(Boolean) as AdminContactMessageRecord[];
-      const msg = found[0];
+      const msg = await readInboxMessage(id);
       if (!msg) { res.status(404).json({ error: 'Contact message not found.' }); return; }
       const sendResult = await sendResendEmail({ to: msg.sender_email, subject, text: body });
       const replyId = crypto.randomUUID();
@@ -809,7 +964,7 @@ export function createApiRouter(): Router {
       if (isSupabaseServerConfigured()) {
         await supabaseJson('/rest/v1/admin_message_replies', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([replyRow]) });
         if (sendResult.ok) {
-          await supabaseJson(`/rest/v1/admin_contact_messages?id=eq.${encodeURIComponent(id)}`, {
+          await supabaseJson('/rest/v1/admin_contact_messages?id=eq.' + encodeURIComponent(id), {
             method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'read', replied_at: now }),
           });
         }
@@ -821,8 +976,7 @@ export function createApiRouter(): Router {
       recordAuditLog({ actorId: req.owner!.email, action: 'inbox.reply', targetType: 'contact_message', targetId: msg.ticket_id, result: sendResult.ok ? 'success' : 'failed', metadata: { deliveryStatus } });
       if (sendResult.ok) await writeAdminAudit(req.owner!.email, 'inbox.reply', 'contact_message', msg.ticket_id, { deliveryStatus });
       if (!sendResult.ok) {
-        res.status(sendResult.status).json({ error: sendResult.error, replyRecorded: true, deliveryStatus });
-        return;
+        res.status(sendResult.status).json({ error: sendResult.error, replyRecorded: true, deliveryStatus }); return;
       }
       res.status(201).json({ ok: true, replyId, providerMessageId: sendResult.messageId, deliveryStatus: 'sent' });
     } catch (err) {

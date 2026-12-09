@@ -185,6 +185,40 @@ test('contact inbox persists messages, updates status, and records Resend failur
   });
   assert.equal(replyResp.status, 503);
 
+  const patchMessage = await fetch(`${baseUrl}/api/admin/inbox/${id}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subject: 'PDF merger issue', priority: 'urgent', tags: ['bug', 'pdf'] }),
+  });
+  assert.equal(patchMessage.status, 200);
+
+  const noteResp = await fetch(`${baseUrl}/api/admin/inbox/${id}/notes`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ note: 'Check the PDF merger reproduction steps.' }),
+  });
+  assert.equal(noteResp.status, 201);
+
+  const templateResp = await fetch(`${baseUrl}/api/admin/inbox/templates`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ templates: [{ id: 'thanks', name: 'Thanks', category: 'Support', subject: 'Thanks for contacting NOVA', body: 'Thanks for reporting this issue.' }] }),
+  });
+  assert.equal(templateResp.status, 200);
+  const templateList = await fetch(`${baseUrl}/api/admin/inbox/templates`, {
+    headers: { Authorization: `Bearer ${ownerToken}` },
+  });
+  assert.equal(templateList.status, 200);
+  const templateData = (await templateList.json()) as { templates: Array<{ id: string }> };
+  assert.equal(templateData.templates.length, 1);
+
+  const bulkResp = await fetch(`${baseUrl}/api/admin/inbox/bulk`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids: [id], action: 'archived' }),
+  });
+  assert.equal(bulkResp.status, 200);
+
   const inboxResp = await fetch(`${baseUrl}/api/admin/inbox`, {
     headers: { Authorization: `Bearer ${ownerToken}` },
   });

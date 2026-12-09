@@ -75,6 +75,10 @@ export interface AdminContactMessageRecord {
   id: string;
   ticket_id: string;
   category: string;
+  subject: string;
+  priority: 'low' | 'normal' | 'high' | 'urgent';
+  tags: string[] | string;
+  internal_notes: Array<{ id: string; note: string; author: string; created_at: string }> | string;
   sender_name: string;
   sender_email: string;
   message: string;
@@ -217,6 +221,10 @@ const SCHEMA_SQL = `
     sender_name TEXT NOT NULL DEFAULT '',
     sender_email TEXT NOT NULL,
     message TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    priority TEXT NOT NULL DEFAULT 'normal',
+    tags TEXT NOT NULL DEFAULT '[]',
+    internal_notes TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL DEFAULT 'unread',
     delivery_status TEXT NOT NULL DEFAULT 'received',
     replied_at TEXT,
@@ -346,6 +354,9 @@ class MemoryDbFallback implements SqliteDbLike {
         if (sql.startsWith('SELECT email, password_hash, salt, claimed_at, updated_at FROM admin_owner_credential WHERE email = ?')) {
           return getRows('admin_owner_credential').find((r) => r.email === params[0]);
         }
+        if (sql.startsWith('SELECT * FROM admin_settings WHERE key = ?')) {
+          return getRows('admin_settings').find((r) => r.key === params[0]);
+        }
         if (sql.startsWith("SELECT * FROM admin_settings WHERE key = 'site_config'")) {
           return getRows('admin_settings').find((r) => r.key === 'site_config');
         }
@@ -406,13 +417,13 @@ class MemoryDbFallback implements SqliteDbLike {
         }
         if (sql.startsWith('INSERT INTO admin_settings') && sql.includes('ON CONFLICT')) {
           const rows = getRows('admin_settings');
-          const idx = rows.findIndex((r) => r.key === 'site_config');
+          const idx = rows.findIndex((r) => r.key === params[0]);
           const rec = {
-            key: 'site_config',
-            value: params[0],
-            is_public: 1,
-            updated_by: params[1],
-            updated_at: params[2],
+            key: params[0],
+            value: params[1],
+            is_public: params[2],
+            updated_by: params[3],
+            updated_at: params[4],
           };
           if (idx >= 0) rows[idx] = rec;
           else rows.push(rec);
@@ -509,12 +520,27 @@ class MemoryDbFallback implements SqliteDbLike {
             sender_name: params[3],
             sender_email: params[4],
             message: params[5],
-            status: params[6],
-            delivery_status: params[7],
+            subject: params[6],
+            priority: params[7],
+            tags: params[8],
+            internal_notes: params[9],
+            status: params[10],
+            delivery_status: params[11],
             replied_at: null,
-            created_at: params[8],
+            created_at: params[12],
           });
           return { changes: 1 };
+        }
+        if (sql.startsWith('UPDATE admin_contact_messages SET status = ?, subject = ?, priority = ?, tags = ? WHERE id = ?')) {
+          const item = getRows('admin_contact_messages').find((r) => r.id === params[4]);
+          if (!item) return { changes: 0 };
+          item.status = params[0]; item.subject = params[1]; item.priority = params[2]; item.tags = params[3];
+          return { changes: 1 };
+        }
+        if (sql.startsWith('UPDATE admin_contact_messages SET internal_notes = ? WHERE id = ?')) {
+          const item = getRows('admin_contact_messages').find((r) => r.id === params[1]);
+          if (!item) return { changes: 0 };
+          item.internal_notes = params[0]; return { changes: 1 };
         }
         if (sql.startsWith('UPDATE admin_contact_messages SET status = ?, replied_at = ? WHERE id = ?')) {
           const item = getRows('admin_contact_messages').find((r) => r.id === params[2]);
@@ -719,6 +745,15 @@ function openSqliteOrFallback(): SqliteDbLike {
 export function getDb(): SqliteDbLike {
   if (dbInstance) return dbInstance;
   const db = openSqliteOrFallback();
+  // Additive local SQLite upgrades for installations created before inbox enhancements.
+  for (const statement of [
+    "ALTER TABLE admin_contact_messages ADD COLUMN subject TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE admin_contact_messages ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'",
+    "ALTER TABLE admin_contact_messages ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE admin_contact_messages ADD COLUMN internal_notes TEXT NOT NULL DEFAULT '[]'",
+  ]) {
+    try { db.exec(statement); } catch { /* Column already exists or memory fallback is active. */ }
+  }
 
   // Initialize structural site settings (real public NOVA Tools configuration) if empty
   const existingSettings = db.prepare('SELECT COUNT(*) as count FROM admin_settings').get() as { count: number };
