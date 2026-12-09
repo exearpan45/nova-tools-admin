@@ -173,9 +173,8 @@ export function createOperationsRouter(): Router {
   admin.get('/ops/overview', async (_req: Request, res: Response) => {
     if (!requireSupabase(res)) return;
     try {
-      const [messages, replies, ratings, audit, preferences] = await Promise.all([
+      const [messages, ratings, audit, preferences] = await Promise.all([
         getMessageRows(),
-        getRows('admin_message_replies', 'select=id,message_id,delivery_status,created_at&order=created_at.desc&limit=10000'),
         getRows('admin_support_satisfaction', 'select=id,message_id,ticket_id,rating,feedback,invited_at,submitted_at,created_at&order=created_at.desc&limit=2000'),
         getRows('admin_audit_logs', 'select=id,actor_id,action,target_type,target_id,result,safe_metadata,created_at&order=created_at.desc&limit=60'),
         getPreferences(),
@@ -187,7 +186,6 @@ export function createOperationsRouter(): Router {
       const averageRating = submitted.length
         ? Number((submitted.reduce((sum, r) => sum + Number(r.rating), 0) / submitted.length).toFixed(2))
         : null;
-      const now = Date.now();
       const open = enriched.filter((m) => m.workflow_stage !== 'resolved');
       res.json({
         stats: {
@@ -273,8 +271,12 @@ export function createOperationsRouter(): Router {
         });
         map.set(email, customer);
       }
-      const customers = [...map.values()].map((c) => ({ ...c, categories: [...c.categories], tickets: c.tickets.sort((a: Row, b: Row) => b.created_at.localeCompare(a.created_at)) }))
-        .sort((a, b) => b.totalTickets - a.totalTickets || b.lastContactAt.localeCompare(a.lastContactAt));
+      const customers: Row[] = [...map.values()].map((c): Row => ({
+        ...c,
+        categories: Array.from(c.categories as Set<string>),
+        tickets: (c.tickets as Row[]).sort((a: Row, b: Row) => String(b.created_at).localeCompare(String(a.created_at))),
+      }));
+      customers.sort((a, b) => Number(b.totalTickets) - Number(a.totalTickets) || String(b.lastContactAt).localeCompare(String(a.lastContactAt)));
       res.json({ customers });
     } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to load customer profiles.' }); }
   });
