@@ -973,7 +973,15 @@ export function createApiRouter(): Router {
       if (isSupabaseServerConfigured()) {
         await supabaseJson('/rest/v1/admin_contact_messages?id=in.(' + ids.join(',') + ')', action === 'delete'
           ? { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
-          : { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: action }) });
+          : {
+              method: 'PATCH',
+              headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify({
+                status: action,
+                workflow_stage: action === 'archived' ? 'resolved' : action === 'read' ? 'in_progress' : 'new',
+                resolved_at: action === 'archived' ? new Date().toISOString() : null,
+              }),
+            });
       } else {
         const db = getDb();
         if (action === 'delete') {
@@ -1022,7 +1030,7 @@ export function createApiRouter(): Router {
         await supabaseJson('/rest/v1/admin_message_replies', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([replyRow]) });
         if (sendResult.ok) {
           await supabaseJson('/rest/v1/admin_contact_messages?id=eq.' + encodeURIComponent(id), {
-            method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'read', replied_at: now }),
+            method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'read', replied_at: now, workflow_stage: 'in_progress', resolved_at: null }),
           });
         }
       } else {
