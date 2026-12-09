@@ -23,6 +23,7 @@ import {
   ChevronRight,
   Check,
   Archive,
+  Workflow,
 } from 'lucide-react';
 import type { AdminSection, NotificationItem, OwnerProfile } from '../types/admin';
 
@@ -38,6 +39,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'tools', label: 'Tool Catalog', icon: Wrench, group: 'Operations' },
   { id: 'categories', label: 'Categories', icon: Layers, group: 'Operations' },
   { id: 'analytics', label: 'Analytics', icon: BarChart3, group: 'Operations' },
+  { id: 'operations', label: 'Operations Centre', icon: Workflow, group: 'Operations' },
   { id: 'ratings', label: 'Ratings', icon: Star, group: 'Operations' },
   { id: 'inbox', label: 'Contact Inbox', icon: Inbox, group: 'Content & Growth' },
   { id: 'cms', label: 'Content CMS', icon: FileText, group: 'Content & Growth' },
@@ -233,11 +235,11 @@ export const Layout: React.FC<LayoutProps> = ({
                 value={globalQuery}
                 onChange={(e) => {
                   onGlobalQueryChange(e.target.value);
-                  if (activeSection !== 'tools' && e.target.value.trim().length > 0) {
-                    onNavigate('tools');
+                  if (activeSection !== 'operations' && e.target.value.trim().length > 0) {
+                    onNavigate('operations');
                   }
                 }}
-                placeholder="Search tools, slugs, SEO..."
+                placeholder="Search tickets, tools, customers, activity..."
                 aria-label="Global search"
                 className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070B14] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />

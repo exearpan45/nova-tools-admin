@@ -2,12 +2,13 @@ import 'dotenv/config';
 import express from 'express';
 import { createApiRouter } from './routes/admin.ts';
 import { getDb } from './db.ts';
+import { createOperationsRouter } from './routes/operations.ts';
 
 export function createApp() {
   getDb();
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '4mb' }));
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -21,6 +22,7 @@ export function createApp() {
   });
 
   app.use('/api', createApiRouter());
+  app.use('/api', createOperationsRouter());
 
   // Unmatched API routes must always return JSON 404
   app.use('/api', (_req, res) => {

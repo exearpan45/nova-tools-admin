@@ -16,6 +16,8 @@ const PublicAuditPage = lazy(() => import('./pages/PublicAuditPage').then((m) =>
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const SecurityPage = lazy(() => import('./pages/SecurityPage').then((m) => ({ default: m.SecurityPage })));
 const IntegrationsPage = lazy(() => import('./pages/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage })));
+const OperationsPage = lazy(() => import('./pages/OperationsPage').then((m) => ({ default: m.OperationsPage })));
+const PublicFeedbackPage = lazy(() => import('./pages/PublicFeedbackPage').then((m) => ({ default: m.PublicFeedbackPage })));
 
 const PageLoader: React.FC = () => (
   <div className="py-20 text-center text-xs text-slate-500 dark:text-slate-400">Loading module...</div>
@@ -80,6 +82,8 @@ export default function App() {
     setOwner(null);
   };
 
+  if (window.location.pathname === '/feedback') return <Suspense fallback={<PageLoader />}><PublicFeedbackPage /></Suspense>;
+
   if (!owner) {
     return (
       <AuthGate
@@ -117,6 +121,7 @@ export default function App() {
         {section === 'settings' && <SettingsPage />}
         {section === 'security' && <SecurityPage />}
         {section === 'integrations' && <IntegrationsPage />}
+        {section === 'operations' && <OperationsPage globalQuery={globalQuery} onGlobalQueryChange={setGlobalQuery} onNavigate={setSection} />}
       </Suspense>
     </Layout>
   );

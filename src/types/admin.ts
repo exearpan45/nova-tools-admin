@@ -10,7 +10,8 @@ export type AdminSection =
   | 'public-audit'
   | 'settings'
   | 'security'
-  | 'integrations';
+  | 'integrations'
+  | 'operations';
 
 export interface OwnerProfile {
   email: string;
