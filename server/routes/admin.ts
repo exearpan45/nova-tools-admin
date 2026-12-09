@@ -60,7 +60,7 @@ async function supabaseJson<T = unknown>(path: string, init: RequestInit = {}): 
   if (!response.ok) {
     throw new Error(`Supabase REST request failed (${response.status}): ${raw.slice(0, 300)}`);
   }
-  if (!raw) return [] as T;
+  if (!raw) return [] as unknown as T;
   return JSON.parse(raw) as T;
 }
 
@@ -300,13 +300,14 @@ export function createApiRouter(): Router {
       const rawOverrides = isSupabaseServerConfigured()
         ? await supabaseJson<Array<Record<string, unknown>>>('/rest/v1/admin_tool_overrides?select=*')
         : db.prepare('SELECT * FROM admin_tool_overrides').all() as unknown as Array<Record<string, unknown>>;
-      const overrideMap = new Map(rawOverrides.map((row) => {
+      const overrideMap = new Map<string, Record<string, unknown>>();
+      for (const row of rawOverrides) {
         const pending = row.pending_patch;
-        return [String(row.tool_id), {
+        overrideMap.set(String(row.tool_id), {
           ...row,
           pending_patch: pending && typeof pending !== 'string' ? JSON.stringify(pending) : pending,
-        }];
-      }));
+        });
+      }
       const tools = snapshot.tools.map((tool) => {
         const ov = overrideMap.get(tool.id) as Record<string, unknown> | undefined;
         const pending = ov?.pending_patch
