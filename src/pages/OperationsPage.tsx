@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowRight, BellRing, CheckCircle2,
-  Clock3, Command, DatabaseBackup, Download, Mail, MessageSquare, RefreshCw,
+  Clock3, Command, DatabaseBackup, MessageSquare, RefreshCw,
   Search, Send, ShieldCheck, Star, Users, Workflow, XCircle,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
@@ -45,6 +45,7 @@ const duration = (ms: number | null) => {
   return hours < 24 ? hours + 'h ' + (minutes % 60) + 'm' : Math.floor(hours / 24) + 'd';
 };
 const when = (value?: string | null) => value ? new Date(value).toLocaleString() : '—';
+const slaLabel = (ticket: Ticket) => ticket.workflow_stage === 'resolved' ? 'Resolved' : (ticket.sla_remaining_ms ?? 0) < 0 ? 'Overdue by ' + duration(Math.abs(ticket.sla_remaining_ms ?? 0)) : 'Due in ' + duration(ticket.sla_remaining_ms);
 
 interface OperationsPageProps { globalQuery?: string; onGlobalQueryChange?: (value: string) => void; onNavigate?: (section: 'tools' | 'inbox') => void; }
 
@@ -184,7 +185,11 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ globalQuery = ''
             <input value={query} onChange={(e) => { setQuery(e.target.value); onGlobalQueryChange?.(e.target.value); }} placeholder="Search tickets, customers, tools, activity..." className={control + ' w-full pl-9'} aria-label="Search across NOVA" />
             {query && <button onClick={() => setQuery('')} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400"><XCircle className="h-4 w-4" /></button>}
             {results.length > 0 && <div className="absolute left-0 right-0 top-12 z-30 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-[#111827]">
-              {results.map((r) => <button key={r.type + r.id} onClick={() => { if (r.type === 'ticket') setTab('board'); else if (r.type === 'activity') setTab('activity'); else { setTab('overview'); onNavigate?.('tools'); } setQuery(''); onGlobalQueryChange?.(''); }} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800">
+              {results.map((r) => <button key={r.type + r.id} onClick={() => {
+                if (r.type === 'tool') { onNavigate?.('tools'); return; }
+                if (r.type === 'ticket') setTab('board'); else setTab('activity');
+                setResults([]); setQuery(''); onGlobalQueryChange?.('');
+              }} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800">
                 <div className="text-sm font-medium">{r.title}</div><div className="text-xs text-slate-500">{r.type} · {r.subtitle}</div>
               </button>)}
             </div>}
@@ -220,7 +225,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ globalQuery = ''
             <div className="mt-3 space-y-2">
               {overview.messages.filter((m) => m.workflow_stage !== 'resolved' && (m.sla_state === 'overdue' || m.sla_state === 'due_soon')).slice(0, 8).map((m) => <div key={m.id} className="flex flex-col gap-2 rounded-xl border border-slate-200 p-3 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
                 <div className="min-w-0"><div className="truncate text-sm font-semibold">{m.subject || m.ticket_id}</div><div className="truncate text-xs text-slate-500">{m.ticket_id} · {m.sender_email}</div></div>
-                <div className="flex shrink-0 items-center gap-2"><span className={'rounded-full px-2 py-1 text-[10px] font-bold ' + (m.sla_state === 'overdue' ? 'bg-rose-500/10 text-rose-500' : 'bg-amber-500/10 text-amber-500')}>{m.sla_state === 'overdue' ? 'OVERDUE' : 'DUE SOON'}</span><span className="text-xs tabular-nums text-slate-500">{duration(m.sla_remaining_ms)}</span></div>
+                <div className="flex shrink-0 items-center gap-2"><span className={'rounded-full px-2 py-1 text-[10px] font-bold ' + (m.sla_state === 'overdue' ? 'bg-rose-500/10 text-rose-500' : 'bg-amber-500/10 text-amber-500')}>{m.sla_state === 'overdue' ? 'OVERDUE' : 'DUE SOON'}</span><span className="text-xs tabular-nums text-slate-500">{slaLabel(m)}</span></div>
               </div>)}
               {overview.messages.every((m) => m.workflow_stage === 'resolved' || !['overdue', 'due_soon'].includes(m.sla_state)) && <p className="py-8 text-center text-sm text-slate-500">No overdue or near-deadline tickets. Nice.</p>}
             </div>
@@ -249,7 +254,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ globalQuery = ''
                 <div className="flex items-start justify-between gap-2"><span className="text-[10px] font-bold tracking-wide text-slate-400">{m.ticket_id}</span><span className={'shrink-0 rounded-full px-2 py-0.5 text-[9px] font-bold ' + (m.sla_state === 'overdue' ? 'bg-rose-500/10 text-rose-500' : m.sla_state === 'due_soon' ? 'bg-amber-500/10 text-amber-600' : 'bg-slate-100 text-slate-500 dark:bg-slate-800')}>{m.sla_state === 'overdue' ? 'Overdue' : m.sla_state === 'due_soon' ? 'Due soon' : stage.id === 'resolved' ? 'Done' : 'On track'}</span></div>
                 <h4 className="mt-2 line-clamp-2 text-sm font-semibold">{m.subject || '(no subject)'}</h4><p className="mt-1 truncate text-xs text-slate-500">{m.sender_name || m.sender_email}</p>
                 <div className="mt-3 flex items-center justify-between gap-2"><span className="text-[10px] uppercase text-slate-400">{m.priority} · {m.category}</span><select aria-label={'Move ' + m.ticket_id} value={stage.id} onChange={(e) => void moveTicket(m.id, e.target.value as Stage)} className="max-w-28 rounded-lg border border-slate-200 bg-transparent px-1.5 py-1 text-[10px] dark:border-slate-700">{stages.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></div>
-                <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400"><span>Due {when(m.sla_due_at)}</span><button onClick={() => void inviteFeedback(m.id)} disabled={busy || stage.id !== 'resolved'} title={stage.id !== 'resolved' ? 'Resolve ticket before requesting feedback' : 'Email a feedback request'} className="font-semibold text-indigo-500 disabled:opacity-30">Request rating</button></div>
+                <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400"><span>{slaLabel(m)} · {when(m.sla_due_at)}</span><button onClick={() => void inviteFeedback(m.id)} disabled={busy || stage.id !== 'resolved'} title={stage.id !== 'resolved' ? 'Resolve ticket before requesting feedback' : 'Email a feedback request'} className="font-semibold text-indigo-500 disabled:opacity-30">Request rating</button></div>
               </article>)}
               {grouped[stage.id].length === 0 && <div className="rounded-lg border border-dashed border-slate-300/70 px-2 py-8 text-center text-xs text-slate-400 dark:border-slate-700">Drop tickets here</div>}
             </div>
