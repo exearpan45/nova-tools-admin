@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Send, Archive, MailOpen, Mail, Plus, AlertTriangle, RefreshCw, Download,
-  Search, Tag, StickyNote, Star, Clock3, CheckSquare, Square, Trash2, Save,
-  FileText, Inbox, MessageCircle, X, ChevronDown,
+  Search, Tag, StickyNote, Clock3, CheckSquare, Square, Save,
+  FileText, Inbox, MessageCircle, X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import type { ContactMessage, ContactReplyTemplate } from '../types/admin';
@@ -71,7 +71,7 @@ export const InboxPage: React.FC = () => {
     setError(null);
     try {
       const params = new URLSearchParams();
-      params.set('status', 'all');
+      params.set('status', statusFilter);
       if (query.trim()) params.set('q', query.trim());
       if (priorityFilter !== 'all') params.set('priority', priorityFilter);
       if (categoryFilter !== 'all') params.set('category', categoryFilter);
