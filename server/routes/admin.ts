@@ -737,7 +737,17 @@ export function createApiRouter(): Router {
         internal_notes: parseJsonList(message.internal_notes),
         replies: repliesByMessage.get(message.id) || [],
       }));
-      const filtered = normalized.filter((message) => {
+      const withCustomerHistory = normalized.map((message) => ({
+        ...message,
+        customer_history: normalized
+          .filter((other) => other.id !== message.id && other.sender_email.toLowerCase() === message.sender_email.toLowerCase())
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .map((other) => ({
+            id: other.id, ticket_id: other.ticket_id, subject: other.subject, category: other.category,
+            status: other.status, created_at: other.created_at, message: other.message,
+          })),
+      }));
+      const filtered = withCustomerHistory.filter((message) => {
         if (statusFilter && statusFilter !== 'all' && ['unread', 'read', 'archived'].includes(statusFilter) && message.status !== statusFilter) return false;
         if (categoryFilter && message.category.toLowerCase() !== categoryFilter) return false;
         if (priorityFilter && priorityFilter !== 'all' && message.priority !== priorityFilter) return false;
