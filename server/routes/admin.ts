@@ -200,7 +200,7 @@ export function createApiRouter(): Router {
       relatedType: 'inbox',
       relatedId: id,
     });
-    void sendNewContactAlert({ ticketId, senderName, senderEmail, category, body: message });
+    await sendNewContactAlert({ ticketId, senderName, senderEmail, category, body: message });
     res.status(201).json({ ok: true, id, ticketId });
   });
 

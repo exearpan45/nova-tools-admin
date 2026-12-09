@@ -15,7 +15,7 @@ type Preferences = {
 
 const DEFAULT_PREFS: Preferences = {
   emailNotificationsEnabled: false,
-  notificationEmail: '',
+  notificationEmail: process.env.RESEND_INBOX_EMAIL?.trim() || '',
   slaHours: 24,
 };
 const STAGES = ['new', 'in_progress', 'waiting', 'resolved'] as const;
@@ -39,7 +39,7 @@ function requireSupabase(res: Response): boolean {
 function safePreferences(value: unknown): Preferences {
   const input = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   const hours = Number(input.slaHours);
-  const email = typeof input.notificationEmail === 'string' ? input.notificationEmail.trim().slice(0, 200) : '';
+  const email = typeof input.notificationEmail === 'string' ? input.notificationEmail.trim().slice(0, 200) : DEFAULT_PREFS.notificationEmail;
   return {
     emailNotificationsEnabled: input.emailNotificationsEnabled === true,
     notificationEmail: /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) ? email : '',
@@ -51,6 +51,7 @@ async function getPreferences(): Promise<Preferences> {
   const rows = await requestSupabase<Array<{ value: unknown }>>(
     '/rest/v1/admin_settings?key=eq.support_ops_preferences&select=value&limit=1'
   );
+  if (!rows[0]) return { ...DEFAULT_PREFS };
   const raw = rows[0]?.value;
   if (typeof raw === 'string') {
     try { return safePreferences(JSON.parse(raw)); } catch { return DEFAULT_PREFS; }
@@ -358,13 +359,16 @@ export function createOperationsRouter(): Router {
   admin.post('/ops/notifications/test', async (req: Request, res: Response) => {
     const to = typeof req.body?.to === 'string' ? req.body.to.trim().slice(0, 200) : '';
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(to)) { res.status(400).json({ error: 'Enter a valid destination email.' }); return; }
-    const sent = await sendResendEmail({
-      to, subject: 'NOVA Control Center · Notification test',
-      text: 'This is a test notification from your NOVA Control Center. Email delivery is configured.',
-    });
-    if (!sent.ok) { res.status(sent.status).json({ error: sent.error }); return; }
-    await writeAudit(req.owner!.email, 'support.notification_test', 'email', to);
-    res.json({ ok: true, messageId: sent.messageId });
+    if (!requireSupabase(res)) return;
+    try {
+      const sent = await sendResendEmail({
+        to, subject: 'NOVA Control Center · Notification test',
+        text: 'This is a test notification from your NOVA Control Center. Email delivery is configured.',
+      });
+      if (!sent.ok) { res.status(sent.status).json({ error: sent.error }); return; }
+      await writeAudit(req.owner!.email, 'support.notification_test', 'email', to);
+      res.json({ ok: true, messageId: sent.messageId });
+    } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Test notification failed.' }); }
   });
 
   admin.post('/ops/satisfaction/invite/:id', async (req: Request, res: Response) => {
@@ -438,8 +442,10 @@ export function createOperationsRouter(): Router {
       const value = backup.tables[s.key];
       return { ...s, rows: Array.isArray(value) ? value : null };
     });
-    if (rows.some((r) => !r.rows || r.rows.length > r.max)) {
-      res.status(400).json({ error: 'Backup contains a missing table or exceeds safe row limits.' }); return;
+    if (rows.some((r) => !r.rows || r.rows.length > r.max || r.rows.some((row) =>
+      !row || typeof row !== 'object' || Array.isArray(row) || typeof (row as Row)[r.conflict] !== 'string'
+    ))) {
+      res.status(400).json({ error: 'Backup contains an invalid table, row, key, or exceeds safe row limits.' }); return;
     }
     try {
       let restored = 0;
