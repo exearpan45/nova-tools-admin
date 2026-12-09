@@ -172,3 +172,19 @@ test('environment manifest marks GA4_PROPERTY_ID and GOOGLE_SERVICE_ACCOUNT_JSON
 
   assert.equal(manifest.some((v) => v.requiredAtStartup), false);
 });
+
+
+test('environment manifest reports RESEND_FROM_EMAIL independently', () => {
+  const prev = process.env.RESEND_FROM_EMAIL;
+  try {
+    delete process.env.RESEND_FROM_EMAIL;
+    let manifest = getEnvironmentManifest();
+    assert.equal(manifest.find((v) => v.name === 'RESEND_FROM_EMAIL')?.configured, false);
+    process.env.RESEND_FROM_EMAIL = 'support@example.com';
+    manifest = getEnvironmentManifest();
+    assert.equal(manifest.find((v) => v.name === 'RESEND_FROM_EMAIL')?.configured, true);
+  } finally {
+    if (prev === undefined) delete process.env.RESEND_FROM_EMAIL;
+    else process.env.RESEND_FROM_EMAIL = prev;
+  }
+});
