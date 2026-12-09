@@ -715,6 +715,7 @@ export function createApiRouter(): Router {
       const categoryFilter = cleanStr(req.query.category, 60).toLowerCase();
       const priorityFilter = cleanStr(req.query.priority, 20);
       const replyFilter = cleanStr(req.query.replied, 20);
+      const dateFilter = cleanStr(req.query.date, 20);
       const q = cleanStr(req.query.q, 120).toLowerCase();
       const db = getDb();
       const messages = isSupabaseServerConfigured()
@@ -743,6 +744,9 @@ export function createApiRouter(): Router {
         const hasReply = message.replies.some((reply) => reply.delivery_status === 'sent');
         if (replyFilter === 'replied' && !hasReply) return false;
         if (replyFilter === 'waiting' && hasReply) return false;
+        if (dateFilter === 'today' && message.created_at.slice(0, 10) !== new Date().toISOString().slice(0, 10)) return false;
+        if (dateFilter === '7d' && new Date(message.created_at).getTime() < Date.now() - 7 * 86400_000) return false;
+        if (dateFilter === '30d' && new Date(message.created_at).getTime() < Date.now() - 30 * 86400_000) return false;
         if (!q) return true;
         return [message.sender_email, message.sender_name, message.subject, message.message, message.ticket_id, ...message.tags]
           .some((value) => String(value || '').toLowerCase().includes(q));
@@ -753,6 +757,11 @@ export function createApiRouter(): Router {
       const categoryCounts = normalized.reduce<Record<string, number>>((acc, message) => {
         acc[message.category] = (acc[message.category] || 0) + 1; return acc;
       }, {});
+      const dailyActivity = Array.from({ length: 7 }, (_, index) => {
+        const date = new Date(); date.setDate(date.getDate() - (6 - index));
+        const key = date.toISOString().slice(0, 10);
+        return { date: key, count: normalized.filter((message) => message.created_at.slice(0, 10) === key).length };
+      });
       res.json({
         resendConfigured: Boolean(process.env.RESEND_API_KEY?.trim()),
         messages: filtered,
@@ -764,6 +773,7 @@ export function createApiRouter(): Router {
           replied: normalized.filter((m) => m.replies.some((reply) => reply.delivery_status === 'sent')).length,
           averageResponseMs: responseTimes.length ? Math.round(responseTimes.reduce((a, b) => a + b, 0) / responseTimes.length) : null,
           categories: categoryCounts,
+          dailyActivity,
         },
         persistence: isSupabaseServerConfigured() ? 'supabase' : 'local-preview',
       });
