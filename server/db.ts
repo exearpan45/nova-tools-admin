@@ -354,6 +354,9 @@ class MemoryDbFallback implements SqliteDbLike {
         if (sql.startsWith('SELECT email, password_hash, salt, claimed_at, updated_at FROM admin_owner_credential WHERE email = ?')) {
           return getRows('admin_owner_credential').find((r) => r.email === params[0]);
         }
+        if (sql.startsWith('SELECT * FROM admin_settings WHERE key = ?')) {
+          return getRows('admin_settings').find((r) => r.key === params[0]);
+        }
         if (sql.startsWith("SELECT * FROM admin_settings WHERE key = 'site_config'")) {
           return getRows('admin_settings').find((r) => r.key === 'site_config');
         }
@@ -414,13 +417,13 @@ class MemoryDbFallback implements SqliteDbLike {
         }
         if (sql.startsWith('INSERT INTO admin_settings') && sql.includes('ON CONFLICT')) {
           const rows = getRows('admin_settings');
-          const idx = rows.findIndex((r) => r.key === 'site_config');
+          const idx = rows.findIndex((r) => r.key === params[0]);
           const rec = {
-            key: 'site_config',
-            value: params[0],
-            is_public: 1,
-            updated_by: params[1],
-            updated_at: params[2],
+            key: params[0],
+            value: params[1],
+            is_public: params[2],
+            updated_by: params[3],
+            updated_at: params[4],
           };
           if (idx >= 0) rows[idx] = rec;
           else rows.push(rec);
@@ -523,6 +526,17 @@ class MemoryDbFallback implements SqliteDbLike {
             created_at: params[8],
           });
           return { changes: 1 };
+        }
+        if (sql.startsWith('UPDATE admin_contact_messages SET status = ?, subject = ?, priority = ?, tags = ? WHERE id = ?')) {
+          const item = getRows('admin_contact_messages').find((r) => r.id === params[4]);
+          if (!item) return { changes: 0 };
+          item.status = params[0]; item.subject = params[1]; item.priority = params[2]; item.tags = params[3];
+          return { changes: 1 };
+        }
+        if (sql.startsWith('UPDATE admin_contact_messages SET internal_notes = ? WHERE id = ?')) {
+          const item = getRows('admin_contact_messages').find((r) => r.id === params[1]);
+          if (!item) return { changes: 0 };
+          item.internal_notes = params[0]; return { changes: 1 };
         }
         if (sql.startsWith('UPDATE admin_contact_messages SET status = ?, replied_at = ? WHERE id = ?')) {
           const item = getRows('admin_contact_messages').find((r) => r.id === params[2]);
