@@ -11,7 +11,7 @@ type StatusFilter = 'all' | 'unread' | 'read' | 'archived';
 type Priority = 'low' | 'normal' | 'high' | 'urgent';
 type InboxStats = {
   total: number; unread: number; urgent: number; waiting: number; replied: number;
-  averageResponseMs: number | null; categories: Record<string, number>;
+  averageResponseMs: number | null; categories: Record<string, number>; dailyActivity: Array<{ date: string; count: number }>;
 };
 
 const fieldClass = 'h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#070B14] px-3 text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-500';
@@ -41,7 +41,7 @@ function csvCell(value: unknown): string {
 
 export const InboxPage: React.FC = () => {
   const [messages, setMessages] = useState<ContactMessage[]>([]);
-  const [stats, setStats] = useState<InboxStats>({ total: 0, unread: 0, urgent: 0, waiting: 0, replied: 0, averageResponseMs: null, categories: {} });
+  const [stats, setStats] = useState<InboxStats>({ total: 0, unread: 0, urgent: 0, waiting: 0, replied: 0, averageResponseMs: null, categories: {}, dailyActivity: [] });
   const [templates, setTemplates] = useState<ContactReplyTemplate[]>([]);
   const [resendConfigured, setResendConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -52,6 +52,7 @@ export const InboxPage: React.FC = () => {
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [replyFilter, setReplyFilter] = useState('all');
+  const [dateFilter, setDateFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -76,12 +77,13 @@ export const InboxPage: React.FC = () => {
       if (priorityFilter !== 'all') params.set('priority', priorityFilter);
       if (categoryFilter !== 'all') params.set('category', categoryFilter);
       if (replyFilter !== 'all') params.set('replied', replyFilter);
+      if (dateFilter !== 'all') params.set('date', dateFilter);
       const res = await apiRequest<{ resendConfigured: boolean; messages: ContactMessage[]; stats: InboxStats }>(
         '/api/admin/inbox?' + params.toString()
       );
       setResendConfigured(res.resendConfigured);
       setMessages(res.messages || []);
-      setStats(res.stats || { total: 0, unread: 0, urgent: 0, waiting: 0, replied: 0, averageResponseMs: null, categories: {} });
+      setStats(res.stats || { total: 0, unread: 0, urgent: 0, waiting: 0, replied: 0, averageResponseMs: null, categories: {}, dailyActivity: [] });
       setSelectedId((current) => current && res.messages.some((m) => m.id === current) ? current : (res.messages[0]?.id || null));
       setSelectedIds((current) => current.filter((id) => res.messages.some((m) => m.id === id)));
     } catch (err) {
@@ -105,7 +107,7 @@ export const InboxPage: React.FC = () => {
   useEffect(() => {
     const id = window.setInterval(() => { void load(true); }, 30000);
     return () => window.clearInterval(id);
-  }, [query, priorityFilter, categoryFilter, replyFilter, statusFilter]);
+  }, [query, priorityFilter, categoryFilter, replyFilter, dateFilter, statusFilter]);
 
   const selected = messages.find((m) => m.id === selectedId) || null;
   const categories = useMemo(() => Array.from(new Set(messages.map((m) => m.category))).sort(), [messages]);
@@ -256,6 +258,33 @@ export const InboxPage: React.FC = () => {
         </div>)}
       </div>
 
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1322] p-4">
+          <div className="mb-3 flex items-center justify-between"><h2 className="text-xs font-semibold">Message activity · last 7 days</h2><span className="text-[10px] text-slate-400">Incoming messages</span></div>
+          <div className="flex h-24 items-end gap-2">
+            {(stats.dailyActivity || []).map((day) => {
+              const max = Math.max(1, ...(stats.dailyActivity || []).map((item) => item.count));
+              const height = Math.max(5, Math.round((day.count / max) * 100));
+              return <div key={day.date} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={day.count + ' messages'}>
+                <span className="text-[10px] tabular-nums text-slate-500">{day.count}</span>
+                <div className="w-full rounded-t-md bg-indigo-500/80" style={{ height: height + '%' }} />
+                <span className="text-[9px] text-slate-400">{new Date(day.date + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short' })}</span>
+              </div>;
+            })}
+          </div>
+        </section>
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1322] p-4">
+          <div className="mb-3 text-xs font-semibold">Top contact categories</div>
+          <div className="space-y-2.5">
+            {Object.entries(stats.categories || {}).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, count]) => {
+              const max = Math.max(1, ...Object.values(stats.categories || {}));
+              return <div key={name} className="space-y-1"><div className="flex justify-between gap-2 text-[10px]"><span className="truncate text-slate-500">{name}</span><span className="tabular-nums text-slate-400">{count}</span></div><div className="h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><div className="h-full rounded-full bg-indigo-500" style={{ width: Math.round((count / max) * 100) + '%' }} /></div></div>;
+            })}
+            {Object.keys(stats.categories || {}).length === 0 && <p className="text-xs text-slate-400">No category data yet.</p>}
+          </div>
+        </section>
+      </div>
+
       {showLogForm && <form onSubmit={handleLogMessage} className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1322] p-4">
         <div className="text-sm font-semibold">Record an external message</div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -297,6 +326,7 @@ export const InboxPage: React.FC = () => {
               <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className={fieldClass}><option value="all">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select>
               <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className={fieldClass}><option value="all">All categories</option>{categories.map((v) => <option key={v} value={v}>{v}</option>)}</select>
               <select value={replyFilter} onChange={(e) => setReplyFilter(e.target.value)} className={fieldClass}><option value="all">All replies</option><option value="waiting">Waiting</option><option value="replied">Replied</option></select>
+              <select value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className={fieldClass}><option value="all">Any date</option><option value="today">Today</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option></select>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button type="button" onClick={() => setSelectedIds(allVisibleSelected ? [] : messages.map((m) => m.id))} className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-indigo-500">{allVisibleSelected ? <CheckSquare className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5" />} Select all visible</button>
