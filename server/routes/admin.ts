@@ -746,7 +746,7 @@ export function createApiRouter(): Router {
           .run(id, ticketId, category, senderName, senderEmail, message, 'unread', 'logged_in_admin', now);
       }
       if (isSupabaseServerConfigured()) {
-        await supabaseJson('/rest/v1/admin_notifications', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([{ title: `Inbox Message Logged (${ticketId})`, message: `${senderName || senderEmail} — ${category}`, severity: 'info', related_type: 'inbox', related_id: id, status: 'unread', created_at: now }]) });
+        await supabaseJson('/rest/v1/admin_notifications', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([{ id: crypto.randomUUID(), title: `Inbox Message Logged (${ticketId})`, message: `${senderName || senderEmail} — ${category}`, severity: 'info', related_type: 'inbox', related_id: id, status: 'unread', created_at: now }]) });
       } else {
         createNotification({ title: `Inbox Message Logged (${ticketId})`, message: `${senderName || senderEmail} — ${category}`, severity: 'info', relatedType: 'inbox', relatedId: id });
       }
