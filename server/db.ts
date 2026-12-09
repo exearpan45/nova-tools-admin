@@ -520,10 +520,14 @@ class MemoryDbFallback implements SqliteDbLike {
             sender_name: params[3],
             sender_email: params[4],
             message: params[5],
-            status: params[6],
-            delivery_status: params[7],
+            subject: params[6],
+            priority: params[7],
+            tags: params[8],
+            internal_notes: params[9],
+            status: params[10],
+            delivery_status: params[11],
             replied_at: null,
-            created_at: params[8],
+            created_at: params[12],
           });
           return { changes: 1 };
         }
