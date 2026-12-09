@@ -508,7 +508,7 @@ export async function fetchLiveToolRatings(
     try {
       const response = await fetch(`${url}/rest/v1/tool_ratings?select=tool_slug,rating&limit=10000`, {
         headers: { apikey: key, Authorization: `Bearer ${key}`, 'Cache-Control': 'no-store' },
-        signal: AbortSignal.timeout(Math.max(timeoutMs, 10000)),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) {
         const detail = await response.text();
