@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, ExternalLink, Edit3, CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import type { NovaCategory, NovaTool } from '../types/admin';
@@ -7,6 +7,9 @@ interface ToolsResponse {
   tools: NovaTool[];
   suites: NovaCategory[];
   sourceSha: string | null;
+  registryVersion?: string | null;
+  registryGeneratedAt?: string | null;
+  registryUrl?: string;
   fetchedAt: string;
   githubWriteConfigured: boolean;
   error: string | null;
@@ -17,6 +20,8 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastSync, setLastSync] = useState<Date | null>(null);
+  const inFlight = useRef(false);
 
   const [search, setSearch] = useState(globalQuery);
   const [suiteFilter, setSuiteFilter] = useState('all');
@@ -47,21 +52,36 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
     setPage(1);
   }, [globalQuery]);
 
-  const loadTools = async () => {
-    setLoading(true);
+  const loadTools = async (showSpinner = false) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    if (showSpinner) setLoading(true);
     setError(null);
     try {
       const res = await apiRequest<ToolsResponse>('/api/admin/tools');
       setData(res);
+      setLastSync(new Date(res.fetchedAt || Date.now()));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load tool catalog.');
     } finally {
-      setLoading(false);
+      inFlight.current = false;
+      if (showSpinner) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadTools();
+    loadTools(true);
+    // The public registry is a static file, so the admin polls it. This is
+    // near-live, not instant: changes arrive within one minute of deployment.
+    const timer = window.setInterval(() => loadTools(false), 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') loadTools(false);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   const handleQuickStatus = async (tool: NovaTool) => {
@@ -76,7 +96,7 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
           status: nextStatus, visible: tool.visible, featured: tool.featured,
         }),
       });
-      await loadTools();
+      await loadTools(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update tool availability.');
     }
@@ -86,7 +106,7 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
     setSyncing(true);
     try {
       await apiRequest('/api/admin/tools/sync', { method: 'POST' });
-      await loadTools();
+      await loadTools(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sync failed.');
     } finally {
@@ -135,7 +155,7 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
           ? `Committed to ${res.githubCommit.branch} (${res.githubCommit.commitSha.slice(0, 7)}).`
           : 'Metadata override saved to admin store.'
       );
-      await loadTools();
+      await loadTools(false);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to save tool metadata.');
     } finally {
@@ -172,10 +192,13 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
         <div>
           <h1 className="text-xl font-semibold tracking-tight">NOVA Tools Registry</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            {data ? `${data.tools.length} tools synced from exearpan45/Nova-Tools` : 'Loading catalog...'}
-            {data?.sourceSha && (
-              <span className="ml-2 font-mono">SHA {data.sourceSha.slice(0, 7)}</span>
+            {data ? `${data.tools.length} tools synced from the NOVA Tools registry` : 'Loading catalog...'}
+            {data?.registryVersion && (
+              <span className="ml-2 font-mono">registry {data.registryVersion.slice(0, 7)}</span>
             )}
+          </p>
+          <p className="text-[11px] text-slate-400 mt-1" aria-live="polite">
+            {lastSync ? `Last synced ${lastSync.toLocaleTimeString()} · auto-refresh every 60s` : 'Waiting for first sync...'}
           </p>
         </div>
 
@@ -193,7 +216,7 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
       {error && (
         <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 p-4 text-xs text-red-700 dark:text-red-300 flex items-center justify-between">
           <span>{error}</span>
-          <button type="button" onClick={loadTools} className="underline cursor-pointer">
+          <button type="button" onClick={() => loadTools(true)} className="underline cursor-pointer">
             Retry
           </button>
         </div>

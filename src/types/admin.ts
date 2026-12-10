@@ -73,6 +73,12 @@ export interface NovaTool {
   status: 'active' | 'disabled' | 'archived';
   visible: boolean;
   hasPendingOverride: boolean;
+  pendingPatch?: Record<string, unknown>;
+  implementationStatus?: string;
+  registryVersion?: string | null;
+  route?: string;
+  version?: string;
+  updated_at?: string;
   lastUpdated: string;
 }
 

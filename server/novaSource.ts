@@ -16,6 +16,12 @@ export interface NovaToolItem {
   whatItDoesCount: number;
   faqsCount: number;
   relatedSlugs: string[];
+  route?: string;
+  url?: string;
+  status?: 'active' | 'disabled' | 'archived';
+  implementation?: string;
+  version?: string;
+  updated_at?: string;
 }
 
 export interface NovaSuiteItem {
@@ -58,6 +64,8 @@ export interface NovaSourceSnapshot {
     byStatus: Record<string, number>;
   };
   sourceSha: string | null;
+  registryVersion: string | null;
+  registryGeneratedAt: string | null;
   error: string | null;
 }
 
@@ -71,7 +79,8 @@ export interface PublicAuditFinding {
   recommendation: string;
 }
 
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_TTL_MS = 60 * 1000;
+const REGISTRY_URL = (process.env.NOVA_REGISTRY_URL || 'https://nova-tools-dun.vercel.app/registry/tools.json').trim();
 let cachedSnapshot: NovaSourceSnapshot | null = null;
 const cachedRatings = new Map<string, NovaRatingSummary>();
 let ratingsCacheTimestamp = 0;
@@ -404,6 +413,103 @@ export function parseGuidesDataTs(source: string): NovaGuideItem[] {
     }));
 }
 
+interface CanonicalRegistry {
+  tools: NovaToolItem[];
+  suites: NovaSuiteItem[];
+  guides: NovaGuideItem[];
+  registryVersion: string | null;
+  generatedAt: string | null;
+  commit: string | null;
+}
+
+/** Read the only tool catalogue owned by the public NOVA Tools site. */
+async function fetchCanonicalRegistry(): Promise<CanonicalRegistry> {
+  const response = await fetch(REGISTRY_URL, {
+    headers: { Accept: 'application/json', 'User-Agent': 'NOVA-Control-Center/2.0' },
+    signal: AbortSignal.timeout(8000),
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error(`NOVA Tools registry responded HTTP ${response.status}`);
+  const payload = (await response.json()) as {
+    registryVersion?: string;
+    generatedAt?: string;
+    source?: { commit?: string | null };
+    tools?: Array<Record<string, unknown>>;
+    suites?: Array<Record<string, unknown>>;
+    guides?: Array<Record<string, unknown>>;
+  };
+  if (!Array.isArray(payload.tools) || payload.tools.length === 0) {
+    throw new Error('NOVA Tools registry returned no tools.');
+  }
+
+  const seen = new Set<string>();
+  const tools: NovaToolItem[] = [];
+  for (const raw of payload.tools) {
+    const id = String(raw.id || '').trim();
+    const slug = String(raw.slug || '').trim();
+    if (!id || !slug || seen.has(id)) continue;
+    seen.add(id);
+    tools.push({
+      id,
+      slug,
+      name: String(raw.name || id),
+      description: String(raw.description || ''),
+      category: String(raw.category || 'Utility'),
+      suite: String(raw.suite || 'utility'),
+      keywords: Array.isArray(raw.keywords) ? raw.keywords.map(String) : [],
+      icon: String(raw.icon || 'Wrench'),
+      popular: Boolean(raw.popular),
+      featured: Boolean(raw.featured),
+      isLocal: raw.isLocal !== false,
+      requiresServer: Boolean(raw.requiresServer),
+      seoTitle: String(raw.seoTitle || ''),
+      seoDescription: String(raw.seoDescription || ''),
+      whatItDoesCount: Number(raw.whatItDoesCount || 0),
+      faqsCount: Number(raw.faqsCount || 0),
+      relatedSlugs: Array.isArray(raw.relatedSlugs) ? raw.relatedSlugs.map(String) : [],
+      route: String(raw.route || `/tools/${slug}`),
+      url: String(raw.url || ''),
+      status: raw.status === 'disabled' || raw.status === 'archived' ? raw.status : 'active',
+      implementation: String(raw.implementation || 'available'),
+      version: String(raw.version || ''),
+      updated_at: String(raw.updated_at || ''),
+    });
+  }
+  if (tools.length === 0) throw new Error('NOVA Tools registry contained no valid tools.');
+
+  const suites: NovaSuiteItem[] = (payload.suites || []).flatMap((raw) =>
+    typeof raw.id === 'string' && typeof raw.name === 'string'
+      ? [{
+          id: raw.id,
+          name: raw.name,
+          icon: String(raw.icon || 'Layers'),
+          description: String(raw.description || ''),
+          accentColor: String(raw.accentColor || '#6366f1'),
+        }]
+      : []
+  );
+  const guides: NovaGuideItem[] = (payload.guides || []).flatMap((raw) =>
+    typeof raw.slug === 'string'
+      ? [{
+          slug: raw.slug,
+          title: String(raw.title || raw.slug),
+          description: String(raw.description || ''),
+          category: String(raw.category || 'General'),
+          readTime: String(raw.readTime || '4 min read'),
+        }]
+      : []
+  );
+
+  return {
+    tools,
+    suites,
+    guides,
+    registryVersion: payload.registryVersion ? String(payload.registryVersion) : null,
+    generatedAt: payload.generatedAt ? String(payload.generatedAt) : null,
+    commit: payload.source?.commit ? String(payload.source.commit) : null,
+  };
+}
+
 export async function getNovaSourceSnapshot(forceRefresh = false): Promise<NovaSourceSnapshot> {
   if (!forceRefresh && cachedSnapshot && Date.now() - new Date(cachedSnapshot.fetchedAt).getTime() < CACHE_TTL_MS) {
     return cachedSnapshot;
@@ -411,14 +517,16 @@ export async function getNovaSourceSnapshot(forceRefresh = false): Promise<NovaS
 
   const { owner, repo, branch, publicUrl } = getRepoConfig();
   try {
-    const [toolsTs, suitesTs, guidesTs, sitemapXml, robotsTxt, indexHtml, inventoryJsonStr, branchResp] =
+    const fetchText = (url: string) =>
+      fetch(url, { signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'NOVA-Control-Center/2.0' } })
+        .then((response) => (response.ok ? response.text() : ''))
+        .catch(() => '');
+    const [registry, sitemapXml, robotsTxt, indexHtml, inventoryJsonStr, branchResp] =
       await Promise.all([
-        fetchRepoRawFile('src/data/toolsData.ts'),
-        fetchRepoRawFile('src/data/suitesData.ts'),
-        fetchRepoRawFile('src/data/guidesData.ts'),
-        fetchRepoRawFile('public/sitemap.xml'),
-        fetchRepoRawFile('public/robots.txt'),
-        fetchRepoRawFile('index.html'),
+        fetchCanonicalRegistry(),
+        fetchText(`${publicUrl}/sitemap.xml`),
+        fetchText(`${publicUrl}/robots.txt`),
+        fetchText(`${publicUrl}/`),
         fetchRepoRawFile('inventory.json').catch(() => '[]'),
         fetch(`https://api.github.com/repos/${owner}/${repo}/branches/${encodeURIComponent(branch)}`, {
           headers: githubHeaders(),
@@ -428,9 +536,9 @@ export async function getNovaSourceSnapshot(forceRefresh = false): Promise<NovaS
           .catch(() => null),
       ]);
 
-    const tools = parseToolsDataTs(toolsTs);
-    const suites = parseSuitesDataTs(suitesTs);
-    const guides = parseGuidesDataTs(guidesTs);
+    const tools = registry.tools;
+    const suites = registry.suites;
+    const guides = registry.guides;
     const sitemapUrls = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
 
     const inv = JSON.parse(inventoryJsonStr) as Array<{ status?: string }>;
@@ -453,7 +561,9 @@ export async function getNovaSourceSnapshot(forceRefresh = false): Promise<NovaS
       robotsTxt,
       indexHtml,
       inventoryStats: { total: inv.length, byStatus },
-      sourceSha: (branchResp as { commit?: { sha?: string } } | null)?.commit?.sha || null,
+      sourceSha: registry.commit || (branchResp as { commit?: { sha?: string } } | null)?.commit?.sha || null,
+      registryVersion: registry.registryVersion,
+      registryGeneratedAt: registry.generatedAt,
       error: null,
     };
 
@@ -478,6 +588,8 @@ export async function getNovaSourceSnapshot(forceRefresh = false): Promise<NovaS
       indexHtml: '',
       inventoryStats: { total: 0, byStatus: {} },
       sourceSha: null,
+      registryVersion: null,
+      registryGeneratedAt: null,
       error: message,
     };
   }

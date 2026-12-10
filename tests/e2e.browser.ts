@@ -168,13 +168,13 @@ async function runBrowserE2E() {
     );
     assert.equal(desktopOverflow, false, 'Desktop layout must not overflow horizontally');
 
-    // Navigate to Tool Catalog and verify 107 tools load
+    // Navigate to Tool Catalog and verify the live registry loads
     await cdp.eval(`(() => {
       const btn = [...document.querySelectorAll('nav button')].find(b => b.textContent.includes('Tool Catalog'));
       btn.click();
     })()`);
-    const toolsText = await waitForBodyText('107 tools synced', 10000);
-    assert.ok(toolsText.includes('107 tools synced'), 'Tool Catalog should display 107 synced tools');
+    const toolsText = await waitForBodyText('tools synced from the NOVA Tools registry', 15000);
+    assert.ok(toolsText.includes('tools synced from the NOVA Tools registry'), 'Tool Catalog should display synced registry tools');
 
     // Operations Centre route renders and stays usable even when optional Supabase
     // operations are unavailable in the isolated browser test environment.
@@ -200,7 +200,7 @@ async function runBrowserE2E() {
 
     assert.equal(cdp.consoleErrors.length, 0, `Unexpected browser console errors: ${cdp.consoleErrors.join('; ')}`);
     cdp.close();
-    console.log('Browser E2E checks passed (Desktop 1440px, Auth Claim, 107-tool Catalog, Mobile 390px).');
+    console.log('Browser E2E checks passed (Desktop 1440px, Auth Claim, live registry Catalog, Mobile 390px).');
   } finally {
     chrome.kill('SIGKILL');
     await new Promise<void>((resolve) => server.close(() => resolve()));

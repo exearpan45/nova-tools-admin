@@ -361,16 +361,24 @@ export function createApiRouter(): Router {
           ? (JSON.parse(String(ov.pending_patch)) as Partial<typeof tool>)
           : {};
         return {
-          ...tool, ...pending,
+          // Public metadata always wins. Admin edits stay in admin_tool_overrides
+          // until they are committed to the public registry through GitHub.
+          ...tool,
           status: (ov?.status as string) || 'active',
           visible: ov ? Boolean(ov.is_visible) : true,
           featured: ov ? Boolean(ov.featured) : Boolean(tool.featured),
           hasPendingOverride: Boolean(ov?.pending_patch),
-          lastUpdated: String(ov?.updated_at || snapshot.fetchedAt),
+          pendingPatch: pending,
+          implementationStatus: tool.implementation || 'available',
+          registryVersion: snapshot.registryVersion,
+          lastUpdated: String(tool.updated_at || ov?.updated_at || snapshot.fetchedAt),
         };
       });
       res.json({
         tools, suites: snapshot.suites, sourceSha: snapshot.sourceSha,
+        registryVersion: snapshot.registryVersion,
+        registryGeneratedAt: snapshot.registryGeneratedAt,
+        registryUrl: process.env.NOVA_REGISTRY_URL || 'https://nova-tools-dun.vercel.app/registry/tools.json',
         fetchedAt: snapshot.fetchedAt, githubWriteConfigured: Boolean(process.env.GITHUB_TOKEN?.trim()),
         error: snapshot.error, persistence: isSupabaseServerConfigured() ? 'supabase' : 'local-preview',
       });
