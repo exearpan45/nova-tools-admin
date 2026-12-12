@@ -1515,33 +1515,52 @@ export function createApiRouter(): Router {
   });
 
   // 13. Notifications
-  admin.get('/notifications', (req: Request, res: Response) => {
+  admin.get('/notifications', async (req: Request, res: Response) => {
     const status = cleanStr(req.query.status, 20);
-    const db = getDb();
-    let notifications = db
-      .prepare('SELECT * FROM admin_notifications ORDER BY created_at DESC LIMIT 100')
-      .all() as unknown as AdminNotificationRecord[];
-    const unreadCount = notifications.filter((n) => n.status === 'unread').length;
-    if (status && ['unread', 'read', 'archived'].includes(status)) {
-      notifications = notifications.filter((n) => n.status === status);
+    try {
+      // Public NOVA feedback triggers write to Supabase; read from that same source.
+      let notifications: AdminNotificationRecord[] = isSupabaseServerConfigured()
+        ? await supabaseJson<AdminNotificationRecord[]>('/rest/v1/admin_notifications?select=*&order=created_at.desc&limit=100')
+        : getDb().prepare('SELECT * FROM admin_notifications ORDER BY created_at DESC LIMIT 100').all() as unknown as AdminNotificationRecord[];
+      const unreadCount = notifications.filter((n) => n.status === 'unread').length;
+      if (status && ['unread', 'read', 'archived'].includes(status)) {
+        notifications = notifications.filter((n) => n.status === status);
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json({ unreadCount, notifications });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to load notifications.' });
     }
-    res.json({ unreadCount, notifications });
   });
 
-  admin.patch('/notifications/:id', (req: Request, res: Response) => {
+  admin.patch('/notifications/:id', async (req: Request, res: Response) => {
     const id = cleanStr(req.params.id, 100);
     const status = cleanStr(req.body?.status, 20);
     if (!['unread', 'read', 'archived'].includes(status)) {
       res.status(400).json({ error: 'Invalid notification status.' });
       return;
     }
-    const db = getDb();
-    const info = db.prepare('UPDATE admin_notifications SET status = ? WHERE id = ?').run(status, id);
-    if (info.changes === 0) {
-      res.status(404).json({ error: 'Notification not found.' });
-      return;
+    try {
+      if (isSupabaseServerConfigured()) {
+        const rows = await supabaseJson<AdminNotificationRecord[]>(
+          '/rest/v1/admin_notifications?id=eq.' + encodeURIComponent(id) + '&select=id',
+          { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ status }) }
+        );
+        if (!rows.length) {
+          res.status(404).json({ error: 'Notification not found.' });
+          return;
+        }
+      } else {
+        const info = getDb().prepare('UPDATE admin_notifications SET status = ? WHERE id = ?').run(status, id);
+        if (info.changes === 0) {
+          res.status(404).json({ error: 'Notification not found.' });
+          return;
+        }
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to update notification.' });
     }
-    res.json({ ok: true });
   });
 
   // Also check raw file viewer helper for SEO/Audit inspection
