@@ -55,7 +55,8 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'public-audit', label: 'Public Site Audit', icon: ShieldAlert, group: 'Platform' },
   { id: 'integrations', label: 'Integrations', icon: Plug, group: 'Platform' },
   { id: 'security', label: 'Security & Logs', icon: ShieldCheck, group: 'Platform' },
-  { id: 'settings', label: 'Site Settings', icon: Settings, group: 'Platform' },\n  { id: 'profile', label: 'My Profile', icon: UserRound, group: 'Platform' },
+  { id: 'settings', label: 'Site Settings', icon: Settings, group: 'Platform' },
+  { id: 'profile', label: 'My Profile', icon: UserRound, group: 'Platform' },
 ];
 
 interface LayoutProps {
