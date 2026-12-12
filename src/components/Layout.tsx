@@ -267,7 +267,7 @@ export const Layout: React.FC<LayoutProps> = ({
                     <div className="flex items-center justify-between">
                       <div>
                         <span className="text-xs font-semibold">NOVA Pulse</span>
-                        <p className="mt-0.5 text-[10px] text-slate-500">Live admin activity · refreshes every 15 seconds</p>
+                        <p className="mt-0.5 text-[10px] text-slate-500">Live admin activity · refreshes every second</p>
                       </div>
                       <button
                         type="button"
