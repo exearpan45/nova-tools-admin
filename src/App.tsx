@@ -88,9 +88,11 @@ export default function App() {
 
   const handleUpdateNotification = async (id: string, status: 'read' | 'unread' | 'archived') => {
     const previous = notifications;
+    const existing = previous.find((item) => item.id === id);
     const next = previous.map((item) => item.id === id ? { ...item, status } : item);
     setNotifications(next);
-    setUnreadNotifications(next.filter((item) => item.status === 'unread').length);
+    const unreadDelta = existing?.status === 'unread' && status !== 'unread' ? -1 : existing && existing.status !== 'unread' && status === 'unread' ? 1 : 0;
+    setUnreadNotifications((count) => Math.max(0, count + unreadDelta));
     try {
       await apiRequest(`/api/admin/notifications/${encodeURIComponent(id)}`, {
         method: 'PATCH', body: JSON.stringify({ status }),
@@ -106,9 +108,12 @@ export default function App() {
   const handleBulkUpdateNotifications = async (ids: string[], status: 'read' | 'unread' | 'archived', scope?: 'unread') => {
     const previous = notifications;
     const shouldUpdate = (item: NotificationItem) => scope === 'unread' ? item.status === 'unread' : ids.includes(item.id);
+    const affectedUnread = previous.filter((item) => shouldUpdate(item) && item.status === 'unread').length;
+    const affectedRead = previous.filter((item) => shouldUpdate(item) && item.status !== 'unread').length;
     const next = previous.map((item) => shouldUpdate(item) ? { ...item, status } : item);
     setNotifications(next);
-    setUnreadNotifications(next.filter((item) => item.status === 'unread').length);
+    const unreadDelta = status === 'unread' ? affectedRead : -affectedUnread;
+    setUnreadNotifications((count) => Math.max(0, count + unreadDelta));
     try {
       await apiRequest('/api/admin/notifications/bulk', {
         method: 'POST', body: JSON.stringify({ ids, status, scope }),
