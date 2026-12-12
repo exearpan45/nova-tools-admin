@@ -702,7 +702,7 @@ export function createApiRouter(): Router {
     }
     try {
       const [toolRows, websiteRows] = await Promise.all([
-        supabaseJson<Array<Record<string, unknown>>>('/rest/v1/nova_tool_feedback?select=id,tool_slug,rating,comment,category,status,page_path,device_category,created_at&order=created_at.desc&limit=100'),
+        supabaseJson<Array<Record<string, unknown>>>('/rest/v1/nova_tool_feedback?select=id,tool_slug,rating,comment,category,status,page_path,device_category,created_at&order=created_at.desc&limit=1000'),
         supabaseJson<Array<Record<string, unknown>>>('/rest/v1/nova_website_feedback?select=id,helpfulness,reason,comment,status,page_path,device_category,created_at&order=created_at.desc&limit=100'),
       ]);
       const items = [
@@ -1535,7 +1535,7 @@ export function createApiRouter(): Router {
         notifications = rows;
         unreadCount = Number.isFinite(exactCount) ? exactCount : rows.filter((n) => n.status === 'unread').length;
       } else {
-        notifications = getDb().prepare('SELECT * FROM admin_notifications ORDER BY created_at DESC LIMIT 100').all() as unknown as AdminNotificationRecord[];
+        notifications = getDb().prepare('SELECT * FROM admin_notifications ORDER BY created_at DESC LIMIT 1000').all() as unknown as AdminNotificationRecord[];
         unreadCount = (getDb().prepare("SELECT COUNT(*) as c FROM admin_notifications WHERE status = 'unread'").get() as { c: number }).c;
       }
       if (status && ['unread', 'read', 'archived'].includes(status)) {
