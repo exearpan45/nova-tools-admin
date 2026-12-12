@@ -11,7 +11,8 @@ export type AdminSection =
   | 'settings'
   | 'security'
   | 'integrations'
-  | 'operations';
+  | 'operations'
+  | 'notifications';
 
 export interface OwnerProfile {
   email: string;
