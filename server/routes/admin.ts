@@ -1563,6 +1563,35 @@ export function createApiRouter(): Router {
     }
   });
 
+  admin.post('/notifications/bulk', async (req: Request, res: Response) => {
+    const status = cleanStr(req.body?.status, 20);
+    const scope = cleanStr(req.body?.scope, 20);
+    const ids = Array.isArray(req.body?.ids)
+      ? req.body.ids.filter((id: unknown) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 100)
+      : [];
+    if (!['read', 'unread', 'archived'].includes(status) || (scope !== 'unread' && ids.length === 0)) {
+      res.status(400).json({ error: 'Choose a valid status and either unread scope or notification IDs.' });
+      return;
+    }
+    try {
+      if (isSupabaseServerConfigured()) {
+        const filter = scope === 'unread' ? 'status=eq.unread' : `id=in.(${ids.join(',')})`;
+        const rows = await supabaseJson<AdminNotificationRecord[]>(`/rest/v1/admin_notifications?${filter}&select=id`, {
+          method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ status }),
+        });
+        res.json({ ok: true, updated: rows.length });
+      } else {
+        const db = getDb();
+        const info = scope === 'unread'
+          ? db.prepare("UPDATE admin_notifications SET status = ? WHERE status = 'unread'").run(status)
+          : (() => { const update = db.prepare('UPDATE admin_notifications SET status = ? WHERE id = ?'); let count = 0; for (const id of ids) count += Number(update.run(status, id).changes); return { changes: count }; })();
+        res.json({ ok: true, updated: Number(info.changes) });
+      }
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to update notifications.' });
+    }
+  });
+
   // Also check raw file viewer helper for SEO/Audit inspection
   admin.get('/repo-file', async (req: Request, res: Response) => {
     const filePath = cleanStr(req.query.path, 200);
