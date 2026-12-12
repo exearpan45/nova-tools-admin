@@ -262,6 +262,52 @@ test('contact inbox persists messages, updates status, and records Resend failur
   assert.equal(afterDeleteData.messages.some((item) => item.id === id), false);
 });
 
+test('NOVA Pulse lists notifications, updates individual states, and performs atomic bulk actions', async () => {
+  const createResp = await fetch(`${baseUrl}/api/admin/inbox`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ category: 'pulse-test', senderName: 'Pulse Test', senderEmail: 'pulse@example.com', message: 'Testing NOVA Pulse notification delivery and actions.' }),
+  });
+  assert.equal(createResp.status, 201);
+
+  const listResp = await fetch(`${baseUrl}/api/admin/notifications`, {
+    headers: { Authorization: `Bearer ${ownerToken}` },
+  });
+  assert.equal(listResp.status, 200);
+  const listData = (await listResp.json()) as { unreadCount: number; notifications: Array<{ id: string; status: string; related_type: string | null }> };
+  const notification = listData.notifications.find((item) => item.related_type === 'inbox' && item.status === 'unread');
+  assert.ok(notification, 'inbox creation should emit a visible unread notification');
+  assert.ok(listData.unreadCount >= 1);
+
+  const readResp = await fetch(`${baseUrl}/api/admin/notifications/${notification.id}`, {
+    method: 'PATCH', headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'read' }),
+  });
+  assert.equal(readResp.status, 200);
+
+  const bulkResp = await fetch(`${baseUrl}/api/admin/notifications/bulk`, {
+    method: 'POST', headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids: [notification.id], status: 'archived' }),
+  });
+  assert.equal(bulkResp.status, 200);
+  const bulkData = (await bulkResp.json()) as { ok: boolean; updated: number };
+  assert.equal(bulkData.ok, true);
+  assert.equal(bulkData.updated, 1);
+
+  const afterResp = await fetch(`${baseUrl}/api/admin/notifications?status=archived`, {
+    headers: { Authorization: `Bearer ${ownerToken}` },
+  });
+  assert.equal(afterResp.status, 200);
+  const afterData = (await afterResp.json()) as { notifications: Array<{ id: string; status: string }> };
+  assert.equal(afterData.notifications.find((item) => item.id === notification.id)?.status, 'archived');
+
+  const invalidBulk = await fetch(`${baseUrl}/api/admin/notifications/bulk`, {
+    method: 'POST', headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids: [], status: 'deleted' }),
+  });
+  assert.equal(invalidBulk.status, 400);
+});
+
 test('settings persist and audit logs record administrative operations', async () => {
   const putResp = await fetch(`${baseUrl}/api/admin/settings`, {
     method: 'PUT',
