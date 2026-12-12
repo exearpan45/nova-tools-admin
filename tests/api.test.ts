@@ -275,7 +275,7 @@ test('NOVA Pulse lists notifications, updates individual states, and performs at
     headers: { Authorization: `Bearer ${ownerToken}` },
   });
   assert.equal(listResp.status, 200);
-  const listData = (await listResp.json()) as { unreadCount: number; notifications: Array<{ id: string; status: string; related_type: string | null }> };
+  const listData = (await listResp.json()) as { unreadCount: number; notifications: Array<{ id: string; status: string; related_type: string | null; related_id: string | null }> };
   const notification = listData.notifications.find((item) => item.related_id === createdMessage.id && item.related_type === 'inbox' && item.status === 'unread');
   assert.ok(notification, 'inbox creation should emit a visible unread notification');
   assert.ok(listData.unreadCount >= 1);
