@@ -78,7 +78,7 @@ export default function App() {
     };
     refresh();
     // Poll at a modest interval; pause automatically in background tabs to avoid noisy API traffic.
-    const interval = window.setInterval(refresh, 15000);
+    const interval = window.setInterval(refresh, 3000);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       window.clearInterval(interval);
