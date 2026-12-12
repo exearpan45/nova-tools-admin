@@ -143,7 +143,7 @@ export const Layout: React.FC<LayoutProps> = ({
     if (['tool_feedback', 'website_feedback', 'tool_rating', 'rating', 'ratings', 'feedback'].includes(normalized)) return 'ratings';
     if (['tool', 'tool_registry', 'tool_override', 'catalog', 'tool_error'].includes(normalized)) return 'tools';
     if (['cms', 'content', 'announcement'].includes(normalized)) return 'cms';
-    if (['incident', 'system', 'feature_error', 'performance', 'security', 'deployment', 'database', 'integration', 'seo'].includes(normalized)) return 'operations';
+    if (['incident', 'system', 'feature', 'feature_error', 'performance', 'security', 'deployment', 'database', 'integration', 'seo'].includes(normalized)) return 'operations';
     return null;
   };
 
