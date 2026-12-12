@@ -30,6 +30,9 @@ export default function App() {
   const [globalQuery, setGlobalQuery] = useState('');
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [notificationError, setNotificationError] = useState<string | null>(null);
+  const [notificationLastUpdated, setNotificationLastUpdated] = useState<string | null>(null);
+  const [notificationRefreshing, setNotificationRefreshing] = useState(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -47,14 +50,21 @@ export default function App() {
   }, []);
 
   const fetchNotifications = async () => {
+    setNotificationRefreshing(true);
     try {
       const res = await apiRequest<{ unreadCount: number; notifications: NotificationItem[] }>(
         '/api/admin/notifications'
       );
-      setNotifications(res.notifications);
-      setUnreadNotifications(res.unreadCount);
-    } catch {
-      // Handled gracefully
+      setNotifications(Array.isArray(res.notifications) ? res.notifications : []);
+      setUnreadNotifications(Number.isFinite(res.unreadCount) ? res.unreadCount : 0);
+      setNotificationLastUpdated(new Date().toISOString());
+      setNotificationError(null);
+      return true;
+    } catch (error) {
+      setNotificationError(error instanceof Error ? error.message : 'Unable to sync NOVA Pulse.');
+      return false;
+    } finally {
+      setNotificationRefreshing(false);
     }
   };
 
@@ -67,8 +77,8 @@ export default function App() {
       void fetchNotifications().finally(() => { inFlight = false; });
     };
     refresh();
-    // Poll every second while the admin tab is visible; pause automatically in background tabs.
-    const interval = window.setInterval(refresh, 1000);
+    // Poll at a modest interval; pause automatically in background tabs to avoid noisy API traffic.
+    const interval = window.setInterval(refresh, 15000);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       window.clearInterval(interval);
@@ -77,11 +87,39 @@ export default function App() {
   }, [owner]);
 
   const handleUpdateNotification = async (id: string, status: 'read' | 'unread' | 'archived') => {
-    await apiRequest(`/api/admin/notifications/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status }),
-    });
-    await fetchNotifications();
+    const previous = notifications;
+    const next = previous.map((item) => item.id === id ? { ...item, status } : item);
+    setNotifications(next);
+    setUnreadNotifications(next.filter((item) => item.status === 'unread').length);
+    try {
+      await apiRequest(`/api/admin/notifications/${encodeURIComponent(id)}`, {
+        method: 'PATCH', body: JSON.stringify({ status }),
+      });
+      setNotificationError(null);
+    } catch (error) {
+      setNotifications(previous);
+      setUnreadNotifications(previous.filter((item) => item.status === 'unread').length);
+      setNotificationError(error instanceof Error ? error.message : 'Unable to update notification.');
+    }
+  };
+
+  const handleBulkUpdateNotifications = async (ids: string[], status: 'read' | 'unread' | 'archived', scope?: 'unread') => {
+    const previous = notifications;
+    const shouldUpdate = (item: NotificationItem) => scope === 'unread' ? item.status === 'unread' : ids.includes(item.id);
+    const next = previous.map((item) => shouldUpdate(item) ? { ...item, status } : item);
+    setNotifications(next);
+    setUnreadNotifications(next.filter((item) => item.status === 'unread').length);
+    try {
+      await apiRequest('/api/admin/notifications/bulk', {
+        method: 'POST', body: JSON.stringify({ ids, status, scope }),
+      });
+      setNotificationError(null);
+      await fetchNotifications();
+    } catch (error) {
+      setNotifications(previous);
+      setUnreadNotifications(previous.filter((item) => item.status === 'unread').length);
+      setNotificationError(error instanceof Error ? error.message : 'Unable to update selected notifications.');
+    }
   };
 
   const handleLogout = async () => {
@@ -119,6 +157,10 @@ export default function App() {
       notifications={notifications}
       unreadNotifications={unreadNotifications}
       onUpdateNotification={handleUpdateNotification}
+      onBulkUpdateNotifications={handleBulkUpdateNotifications}
+      notificationError={notificationError}
+      notificationLastUpdated={notificationLastUpdated}
+      notificationRefreshing={notificationRefreshing}
       onRefreshNotifications={() => void fetchNotifications()}
     >
       <Suspense fallback={<PageLoader />}>
