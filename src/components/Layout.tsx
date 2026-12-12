@@ -30,6 +30,7 @@ import {
   AlertTriangle,
   AlertCircle,
   Info,
+  UserRound,
 } from 'lucide-react';
 import type { AdminSection, NotificationItem, OwnerProfile } from '../types/admin';
 
