@@ -59,10 +59,19 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (owner) {
-      fetchNotifications();
-    }
-  }, [owner, section]);
+    if (!owner) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void fetchNotifications();
+    };
+    refresh();
+    // Keep the existing notification centre current without requiring navigation or manual refresh.
+    const interval = window.setInterval(refresh, 15000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [owner]);
 
   const handleUpdateNotification = async (id: string, status: 'read' | 'unread' | 'archived') => {
     await apiRequest(`/api/admin/notifications/${encodeURIComponent(id)}`, {
