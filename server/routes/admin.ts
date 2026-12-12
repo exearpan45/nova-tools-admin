@@ -695,6 +695,48 @@ export function createApiRouter(): Router {
     });
   });
 
+  admin.get('/feedback', async (_req: Request, res: Response) => {
+    if (!isSupabaseServerConfigured()) {
+      res.json({ configured: false, items: [] });
+      return;
+    }
+    try {
+      const [toolRows, websiteRows] = await Promise.all([
+        supabaseJson<Array<Record<string, unknown>>>('/rest/v1/nova_tool_feedback?select=id,tool_slug,rating,comment,category,status,page_path,device_category,created_at&order=created_at.desc&limit=100'),
+        supabaseJson<Array<Record<string, unknown>>>('/rest/v1/nova_website_feedback?select=id,helpfulness,reason,comment,status,page_path,device_category,created_at&order=created_at.desc&limit=100'),
+      ]);
+      const items = [
+        ...toolRows.map((row) => ({
+          id: String(row.id || ''),
+          type: 'tool' as const,
+          tool_slug: String(row.tool_slug || ''),
+          rating: Number(row.rating || 0),
+          category: String(row.category || ''),
+          comment: String(row.comment || ''),
+          status: String(row.status || 'new'),
+          page_path: String(row.page_path || ''),
+          device_category: String(row.device_category || ''),
+          created_at: String(row.created_at || ''),
+        })),
+        ...websiteRows.map((row) => ({
+          id: String(row.id || ''),
+          type: 'website' as const,
+          tool_slug: '',
+          rating: Number(row.helpfulness || 0),
+          category: String(row.reason || ''),
+          comment: String(row.comment || ''),
+          status: String(row.status || 'new'),
+          page_path: String(row.page_path || ''),
+          device_category: String(row.device_category || ''),
+          created_at: String(row.created_at || ''),
+        })),
+      ].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100);
+      res.json({ configured: true, items });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to load submitted feedback.' });
+    }
+  });
+
   admin.post('/ratings/moderation', async (req: Request, res: Response) => {
     const toolSlug = cleanStr(req.body?.toolSlug, 100);
     const targetId = cleanStr(req.body?.targetId, 100) || toolSlug;
