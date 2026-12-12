@@ -60,12 +60,15 @@ export default function App() {
 
   useEffect(() => {
     if (!owner) return;
+    let inFlight = false;
     const refresh = () => {
-      if (document.visibilityState === 'visible') void fetchNotifications();
+      if (document.visibilityState !== 'visible' || inFlight) return;
+      inFlight = true;
+      void fetchNotifications().finally(() => { inFlight = false; });
     };
     refresh();
-    // Keep the existing notification centre current without requiring navigation or manual refresh.
-    const interval = window.setInterval(refresh, 15000);
+    // Poll every second while the admin tab is visible; pause automatically in background tabs.
+    const interval = window.setInterval(refresh, 1000);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       window.clearInterval(interval);
