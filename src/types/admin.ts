@@ -12,7 +12,7 @@ export type AdminSection =
   | 'security'
   | 'integrations'
   | 'operations'
-  | 'notifications';
+  | 'notifications'\n  | 'profile';
 
 export interface OwnerProfile {
   email: string;
