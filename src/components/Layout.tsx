@@ -131,7 +131,7 @@ export const Layout: React.FC<LayoutProps> = ({
     const normalized = (type || '').toLowerCase();
     if (['tool_feedback', 'website_feedback', 'tool_rating', 'rating', 'ratings', 'feedback'].includes(normalized)) return 'feedback';
     if (['inbox', 'contact', 'contact_message', 'enquiry'].includes(normalized)) return 'inbox';
-    if (['tool', 'tool_registry', 'tool_override', 'catalog'].includes(normalized)) return 'tools';
+    if (['tool', 'tool_registry', 'tool_override', 'catalog', 'tool_error'].includes(normalized)) return 'tools';
     if (['cms', 'content', 'announcement'].includes(normalized)) return 'content';
     return 'system';
   };
@@ -141,7 +141,7 @@ export const Layout: React.FC<LayoutProps> = ({
     const normalized = type.toLowerCase();
     if (['inbox', 'contact', 'contact_message', 'enquiry'].includes(normalized)) return 'inbox';
     if (['tool_feedback', 'website_feedback', 'tool_rating', 'rating', 'ratings', 'feedback'].includes(normalized)) return 'ratings';
-    if (['tool', 'tool_registry', 'tool_override', 'catalog'].includes(normalized)) return 'tools';
+    if (['tool', 'tool_registry', 'tool_override', 'catalog', 'tool_error'].includes(normalized)) return 'tools';
     if (['cms', 'content', 'announcement'].includes(normalized)) return 'cms';
     if (['incident', 'system', 'performance', 'security', 'deployment', 'database', 'integration', 'seo'].includes(normalized)) return 'operations';
     return null;
@@ -341,7 +341,7 @@ export const Layout: React.FC<LayoutProps> = ({
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-2.5">
                         <span className="h-9 w-9 rounded-xl bg-indigo-600/10 dark:bg-indigo-400/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center"><Bell className="h-4 w-4" /></span>
-                        <div><div className="flex items-center gap-2"><span className="text-sm font-bold tracking-tight">NOVA Pulse</span>{notificationError ? <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/10 px-2 py-0.5 text-[9px] font-semibold text-rose-600 dark:text-rose-300"><span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> SYNC ISSUE</span> : <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" /> LIVE</span>}</div><p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">Activity monitor · refreshes every 15 seconds</p></div>
+                        <div><div className="flex items-center gap-2"><span className="text-sm font-bold tracking-tight">NOVA Pulse</span>{notificationError ? <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/10 px-2 py-0.5 text-[9px] font-semibold text-rose-600 dark:text-rose-300"><span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> SYNC ISSUE</span> : <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" /> LIVE</span>}</div><p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">Activity monitor · checks every 3 seconds</p></div>
                       </div>
                       <div className="flex items-center gap-1">
                         <button type="button" onClick={onRefreshNotifications} disabled={notificationRefreshing} aria-label="Refresh notifications" title="Refresh now" className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-indigo-600 hover:bg-indigo-500/10 dark:hover:text-indigo-300 transition disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${notificationRefreshing ? 'animate-spin' : ''}`} /></button>
