@@ -99,6 +99,7 @@ export const Layout: React.FC<LayoutProps> = ({
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifFilter, setNotifFilter] = useState<'all' | 'unread' | 'archived'>('all');
   const [notifSeverity, setNotifSeverity] = useState<'all' | 'info' | 'warning' | 'error'>('all');
+  const [notifType, setNotifType] = useState<'all' | 'feedback' | 'inbox' | 'tools' | 'content' | 'system'>('all');
   const [notifQuery, setNotifQuery] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
   const notifPanelRef = useRef<HTMLDivElement | null>(null);
@@ -120,17 +121,27 @@ export const Layout: React.FC<LayoutProps> = ({
     return notifications.filter((item) => {
       const statusMatch = notifFilter === 'all' ? item.status !== 'archived' : item.status === notifFilter;
       const severityMatch = notifSeverity === 'all' || item.severity === notifSeverity;
-      const queryMatch = !query || `${item.title} ${item.message} ${item.related_type || ''}`.toLowerCase().includes(query);
-      return statusMatch && severityMatch && queryMatch;
+      const typeMatch = notifType === 'all' || notificationGroup(item.related_type) === notifType;
+      const queryMatch = !query || `${item.title} ${item.message} ${item.related_type || ''} ${item.related_id || ''}`.toLowerCase().includes(query);
+      return statusMatch && severityMatch && typeMatch && queryMatch;
     }).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-  }, [notifications, notifFilter, notifSeverity, notifQuery]);
+  }, [notifications, notifFilter, notifSeverity, notifType, notifQuery]);
+
+  const notificationGroup = (type: string | null): Exclude<typeof notifType, 'all'> => {
+    const normalized = (type || '').toLowerCase();
+    if (['tool_feedback', 'website_feedback', 'tool_rating', 'rating', 'ratings', 'feedback'].includes(normalized)) return 'feedback';
+    if (['inbox', 'contact', 'contact_message', 'enquiry'].includes(normalized)) return 'inbox';
+    if (['tool', 'tool_registry', 'tool_override', 'catalog'].includes(normalized)) return 'tools';
+    if (['cms', 'content', 'announcement'].includes(normalized)) return 'content';
+    return 'system';
+  };
 
   const notificationDestination = (type: string | null): AdminSection | null => {
     if (!type) return null;
     const normalized = type.toLowerCase();
     if (['inbox', 'contact', 'contact_message', 'enquiry'].includes(normalized)) return 'inbox';
-    if (['tool_feedback', 'website_feedback', 'rating', 'ratings', 'feedback'].includes(normalized)) return 'ratings';
-    if (['tool', 'tool_registry', 'catalog'].includes(normalized)) return 'tools';
+    if (['tool_feedback', 'website_feedback', 'tool_rating', 'rating', 'ratings', 'feedback'].includes(normalized)) return 'ratings';
+    if (['tool', 'tool_registry', 'tool_override', 'catalog'].includes(normalized)) return 'tools';
     if (['cms', 'content', 'announcement'].includes(normalized)) return 'cms';
     if (['incident', 'system', 'performance', 'security', 'deployment', 'database', 'integration', 'seo'].includes(normalized)) return 'operations';
     return null;
@@ -330,7 +341,7 @@ export const Layout: React.FC<LayoutProps> = ({
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-2.5">
                         <span className="h-9 w-9 rounded-xl bg-indigo-600/10 dark:bg-indigo-400/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center"><Bell className="h-4 w-4" /></span>
-                        <div><div className="flex items-center gap-2"><span className="text-sm font-bold tracking-tight">NOVA Pulse</span><span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" /> LIVE</span></div><p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">Activity monitor · refreshes every 15 seconds</p></div>
+                        <div><div className="flex items-center gap-2"><span className="text-sm font-bold tracking-tight">NOVA Pulse</span>{notificationError ? <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/10 px-2 py-0.5 text-[9px] font-semibold text-rose-600 dark:text-rose-300"><span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> SYNC ISSUE</span> : <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" /> LIVE</span>}</div><p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">Activity monitor · refreshes every 15 seconds</p></div>
                       </div>
                       <div className="flex items-center gap-1">
                         <button type="button" onClick={onRefreshNotifications} disabled={notificationRefreshing} aria-label="Refresh notifications" title="Refresh now" className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-indigo-600 hover:bg-indigo-500/10 dark:hover:text-indigo-300 transition disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${notificationRefreshing ? 'animate-spin' : ''}`} /></button>
@@ -346,7 +357,7 @@ export const Layout: React.FC<LayoutProps> = ({
                       <div className="flex rounded-xl bg-slate-100 dark:bg-black/25 p-1">
                         {(['all', 'unread', 'archived'] as const).map((filter) => <button key={filter} type="button" onClick={() => setNotifFilter(filter)} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-semibold capitalize transition ${notifFilter === filter ? 'bg-white text-indigo-700 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}`}>{filter === 'unread' ? `Unread ${unreadNotifications > 0 ? `· ${unreadNotifications}` : ''}` : filter}</button>)}
                       </div>
-                      <select value={notifSeverity} onChange={(event) => setNotifSeverity(event.target.value as typeof notifSeverity)} aria-label="Filter notification severity" className="h-8 max-w-[7.5rem] rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#10182A] px-2 text-[10px]"><option value="all">All levels</option><option value="info">Info</option><option value="warning">Warnings</option><option value="error">Errors</option></select>
+                      <div className="flex items-center gap-1.5"><select value={notifType} onChange={(event) => setNotifType(event.target.value as typeof notifType)} aria-label="Filter notification category" className="h-8 max-w-[6.8rem] rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#10182A] px-2 text-[10px]"><option value="all">All events</option><option value="feedback">Feedback</option><option value="inbox">Inbox</option><option value="tools">Tools</option><option value="content">Content</option><option value="system">System</option></select><select value={notifSeverity} onChange={(event) => setNotifSeverity(event.target.value as typeof notifSeverity)} aria-label="Filter notification severity" className="h-8 max-w-[6.8rem] rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#10182A] px-2 text-[10px]"><option value="all">All levels</option><option value="info">Info</option><option value="warning">Warnings</option><option value="error">Errors</option></select></div>
                     </div>
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <span className="text-[10px] text-slate-500 dark:text-slate-400">{visibleNotifications.length} shown · {unreadNotifications} unread</span>
@@ -357,19 +368,19 @@ export const Layout: React.FC<LayoutProps> = ({
                     </div>
                   </div>
                   <div className="max-h-[min(65vh,31rem)] overflow-y-auto overscroll-contain">
-                    {visibleNotifications.length === 0 ? <div className="px-6 py-10 text-center"><span className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-slate-100 dark:bg-white/5 text-slate-400"><Inbox className="h-5 w-5" /></span><p className="mt-3 text-xs font-semibold">Nothing to show</p><p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">{notifQuery ? 'Try a different search.' : notifFilter === 'archived' ? 'Archived alerts will appear here.' : 'New NOVA activity will appear here automatically.'}</p>{(notifQuery || notifSeverity !== 'all') && <button type="button" onClick={() => { setNotifQuery(''); setNotifSeverity('all'); }} className="mt-3 text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline">Clear filters</button>}</div> : visibleNotifications.map((n) => {
+                    {visibleNotifications.length === 0 ? <div className="px-6 py-10 text-center"><span className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-slate-100 dark:bg-white/5 text-slate-400"><Inbox className="h-5 w-5" /></span><p className="mt-3 text-xs font-semibold">Nothing to show</p><p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">{notifQuery ? 'Try a different search.' : notifFilter === 'archived' ? 'Archived alerts will appear here.' : 'New NOVA activity will appear here automatically.'}</p>{(notifQuery || notifSeverity !== 'all' || notifType !== 'all') && <button type="button" onClick={() => { setNotifQuery(''); setNotifSeverity('all'); setNotifType('all'); }} className="mt-3 text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline">Clear filters</button>}</div> : visibleNotifications.map((n) => {
                       const SeverityIcon = n.severity === 'error' ? AlertCircle : n.severity === 'warning' ? AlertTriangle : Info;
                       const severityTone = n.severity === 'error' ? 'text-rose-500 bg-rose-500/10' : n.severity === 'warning' ? 'text-amber-500 bg-amber-500/10' : 'text-sky-500 bg-sky-500/10';
                       return <article key={n.id} className={`nova-pulse-item group border-b border-slate-100 dark:border-white/[0.06] p-3.5 transition-colors hover:bg-slate-50/90 dark:hover:bg-white/[0.035] ${n.status === 'unread' ? 'bg-indigo-50/35 dark:bg-indigo-400/[0.035]' : ''}`}>
                         <div className="flex items-start gap-3"><span className={`mt-0.5 h-8 w-8 shrink-0 rounded-xl flex items-center justify-center ${severityTone}`}><SeverityIcon className="h-4 w-4" /></span><div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2"><p className={`text-xs leading-5 ${n.status === 'unread' ? 'font-bold text-slate-900 dark:text-white' : 'font-semibold text-slate-600 dark:text-slate-300'}`}>{n.title}</p>{n.status === 'unread' && <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-indigo-500 shrink-0" aria-label="Unread" />}</div>
-                          <p className="mt-1 text-[11px] leading-5 text-slate-600 dark:text-slate-400">{n.message}</p>
+                          <p className="mt-1 text-[11px] leading-5 text-slate-600 dark:text-slate-400">{n.message}</p><span className="mt-1 inline-flex rounded-md bg-slate-100 dark:bg-white/[0.06] px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">{notificationGroup(n.related_type)}</span>
                           <div className="mt-2 flex items-center justify-between gap-2"><span className="text-[9px] text-slate-400" title={new Date(n.created_at).toLocaleString()}>{formatNotificationTime(n.created_at)}</span><div className="flex items-center gap-3 opacity-100 sm:opacity-70 sm:group-hover:opacity-100">{notificationDestination(n.related_type) && <button type="button" onClick={() => { const destination = notificationDestination(n.related_type); if (destination) onNavigate(destination); setNotifOpen(false); if (n.status === 'unread') void onUpdateNotification(n.id, 'read'); }} className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline">Open</button>}{n.status === 'unread' ? <button type="button" onClick={() => void onUpdateNotification(n.id, 'read')} className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline">Mark read</button> : n.status === 'read' ? <button type="button" onClick={() => void onUpdateNotification(n.id, 'unread')} className="text-[10px] font-semibold text-slate-500 hover:underline">Mark unread</button> : null}{n.status !== 'archived' ? <button type="button" onClick={() => void onUpdateNotification(n.id, 'archived')} className="inline-flex items-center gap-1 text-[10px] text-slate-500 hover:text-rose-500"><Archive className="h-3 w-3" /> Archive</button> : <button type="button" onClick={() => void onUpdateNotification(n.id, 'unread')} className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline">Restore</button>}</div></div>
                         </div></div>
                       </article>;
                     })}
                   </div>
-                  <div className="border-t border-slate-200 dark:border-white/10 px-4 py-2.5 flex items-center justify-between bg-slate-50/80 dark:bg-white/[0.02]"><span className="text-[9px] text-slate-400">NOVA Pulse · automatic updates while this tab is open</span><button type="button" onClick={() => { setNotifQuery(''); setNotifSeverity('all'); setNotifFilter('all'); }} className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline">Reset view</button></div>
+                  <div className="border-t border-slate-200 dark:border-white/10 px-4 py-2.5 flex items-center justify-between bg-slate-50/80 dark:bg-white/[0.02]"><span className="text-[9px] text-slate-400">NOVA Pulse · automatic updates while this tab is open</span><button type="button" onClick={() => { setNotifQuery(''); setNotifSeverity('all'); setNotifType('all'); setNotifFilter('all'); }} className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline">Reset view</button></div>
                 </section>
               )}
             </div>
