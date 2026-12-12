@@ -82,6 +82,7 @@ export const Layout: React.FC<LayoutProps> = ({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
   const [avatarError, setAvatarError] = useState(false);
 
   const activeItem = NAV_ITEMS.find((n) => n.id === activeSection) || NAV_ITEMS[0];
@@ -262,25 +263,38 @@ export const Layout: React.FC<LayoutProps> = ({
 
               {notifOpen && (
                 <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1322] shadow-xl z-40 overflow-hidden">
-                  <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                    <span className="text-xs font-semibold">Notifications</span>
-                    <button
-                      type="button"
-                      onClick={() => setNotifOpen(false)}
-                      className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                    >
-                      Close
-                    </button>
+                  <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="text-xs font-semibold">NOVA Pulse</span>
+                        <p className="mt-0.5 text-[10px] text-slate-500">Live admin activity · refreshes every 15 seconds</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex rounded-lg bg-slate-100 p-1 dark:bg-slate-900">
+                        <button type="button" onClick={() => setNotifFilter('all')} className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${notifFilter === 'all' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500'}`}>All</button>
+                        <button type="button" onClick={() => setNotifFilter('unread')} className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${notifFilter === 'unread' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500'}`}>Unread ({unreadNotifications})</button>
+                      </div>
+                      {unreadNotifications > 0 && (
+                        <button type="button" onClick={() => void Promise.all(notifications.filter((n) => n.status === 'unread').map((n) => onUpdateNotification(n.id, 'read')))} className="text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400">Mark all read</button>
+                      )}
+                    </div>
                   </div>
-                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70">
-                    {notifications.filter((n) => n.status !== 'archived').length === 0 ? (
+                  <div className="max-h-[min(70vh,28rem)] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {(notifFilter === 'unread' ? notifications.filter((n) => n.status === 'unread') : notifications.filter((n) => n.status !== 'archived')).length === 0 ? (
                       <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                         No active administrative notifications.
                       </div>
                     ) : (
-                      notifications
-                        .filter((n) => n.status !== 'archived')
-                        .slice(0, 12)
+                      (notifFilter === 'unread' ? notifications.filter((n) => n.status === 'unread') : notifications.filter((n) => n.status !== 'archived'))
+                        .slice(0, 30)
                         .map((n) => (
                           <div key={n.id} className="p-3.5 text-xs space-y-1.5">
                             <div className="flex items-start justify-between gap-2">
