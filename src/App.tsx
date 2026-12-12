@@ -119,6 +119,7 @@ export default function App() {
       notifications={notifications}
       unreadNotifications={unreadNotifications}
       onUpdateNotification={handleUpdateNotification}
+      onRefreshNotifications={() => void fetchNotifications()}
     >
       <Suspense fallback={<PageLoader />}>
         {section === 'dashboard' && <DashboardPage onNavigate={setSection} />}
