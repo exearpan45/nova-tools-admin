@@ -269,13 +269,14 @@ test('NOVA Pulse lists notifications, updates individual states, and performs at
     body: JSON.stringify({ category: 'pulse-test', senderName: 'Pulse Test', senderEmail: 'pulse@example.com', message: 'Testing NOVA Pulse notification delivery and actions.' }),
   });
   assert.equal(createResp.status, 201);
+  const createdMessage = (await createResp.json()) as { id: string };
 
   const listResp = await fetch(`${baseUrl}/api/admin/notifications`, {
     headers: { Authorization: `Bearer ${ownerToken}` },
   });
   assert.equal(listResp.status, 200);
   const listData = (await listResp.json()) as { unreadCount: number; notifications: Array<{ id: string; status: string; related_type: string | null }> };
-  const notification = listData.notifications.find((item) => item.related_type === 'inbox' && item.status === 'unread');
+  const notification = listData.notifications.find((item) => item.related_id === createdMessage.id && item.related_type === 'inbox' && item.status === 'unread');
   assert.ok(notification, 'inbox creation should emit a visible unread notification');
   assert.ok(listData.unreadCount >= 1);
 
