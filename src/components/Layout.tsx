@@ -30,6 +30,7 @@ import {
   AlertTriangle,
   AlertCircle,
   Info,
+  UserRound,
 } from 'lucide-react';
 import type { AdminSection, NotificationItem, OwnerProfile } from '../types/admin';
 
@@ -55,6 +56,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'integrations', label: 'Integrations', icon: Plug, group: 'Platform' },
   { id: 'security', label: 'Security & Logs', icon: ShieldCheck, group: 'Platform' },
   { id: 'settings', label: 'Site Settings', icon: Settings, group: 'Platform' },
+  { id: 'profile', label: 'My Profile', icon: UserRound, group: 'Platform' },
 ];
 
 interface LayoutProps {

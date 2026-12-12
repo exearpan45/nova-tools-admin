@@ -1398,6 +1398,60 @@ export function createApiRouter(): Router {
   });
 
   // 10. Website Settings
+  // Owner profile: stored separately from public site settings and always scoped to the authenticated owner.
+  admin.get('/profile', async (req: Request, res: Response) => {
+    try {
+      const rows = isSupabaseServerConfigured()
+        ? await supabaseJson<Array<{ value: Record<string, unknown>; updated_at: string }>>('/rest/v1/admin_settings?key=eq.owner_profile&select=value,updated_at&limit=1')
+        : [];
+      const local = isSupabaseServerConfigured() ? null : getDb().prepare("SELECT value, updated_at FROM admin_settings WHERE key = 'owner_profile'").get() as { value: string; updated_at: string } | undefined;
+      const raw = rows[0]?.value || (local ? JSON.parse(local.value) : {});
+      res.json({
+        profile: {
+          displayName: cleanStr(raw.displayName, 80) || 'NOVA Owner',
+          avatarUrl: cleanStr(raw.avatarUrl, 500),
+          email: req.owner!.email,
+        },
+        updatedAt: rows[0]?.updated_at || local?.updated_at || null,
+      });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to load owner profile.' });
+    }
+  });
+
+  admin.put('/profile', async (req: Request, res: Response) => {
+    const displayName = cleanStr(req.body?.displayName, 80);
+    const avatarUrl = cleanStr(req.body?.avatarUrl, 500);
+    if (!displayName) {
+      res.status(400).json({ error: 'Display name is required.' });
+      return;
+    }
+    if (avatarUrl && (!/^https:\/\//i.test(avatarUrl) || avatarUrl.length > 500)) {
+      res.status(400).json({ error: 'Avatar must be a valid HTTPS URL.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const profile = { displayName, avatarUrl };
+    try {
+      if (isSupabaseServerConfigured()) {
+        await supabaseJson('/rest/v1/admin_settings?on_conflict=key', {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify([{ key: 'owner_profile', value: profile, is_public: false, updated_by: req.owner!.email, updated_at: now }]),
+        });
+      } else {
+        getDb().prepare(
+          "INSERT INTO admin_settings (key, value, is_public, updated_by, updated_at) VALUES ('owner_profile', ?, 0, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at"
+        ).run(JSON.stringify(profile), req.owner!.email, now);
+      }
+      recordAuditLog({ actorId: req.owner!.email, action: 'profile.update', targetType: 'owner_profile', targetId: req.owner!.email, result: 'success', metadata: { displayName, avatarChanged: Boolean(avatarUrl) } });
+      await writeAdminAudit(req.owner!.email, 'profile.update', 'owner_profile', req.owner!.email, { displayName, avatarChanged: Boolean(avatarUrl) });
+      res.json({ ok: true, profile: { ...profile, email: req.owner!.email }, updatedAt: now });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to save owner profile.' });
+    }
+  });
+
   admin.get('/settings', (_req: Request, res: Response) => {
     const db = getDb();
     const row = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config'").get() as AdminSettingRecord | undefined;

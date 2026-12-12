@@ -79,6 +79,34 @@ test('owner claim rejects non-owner email and short passwords, then succeeds for
   assert.equal(secondClaim.status, 400);
 });
 
+test('owner profile is private, validated, and persists changes', async () => {
+  const unauthorized = await fetch(`${baseUrl}/api/admin/profile`);
+  assert.equal(unauthorized.status, 401);
+  const initial = await fetch(`${baseUrl}/api/admin/profile`, { headers: { Authorization: `Bearer ${ownerToken}` } });
+  assert.equal(initial.status, 200);
+  const initialBody = await initial.json() as { profile: { email: string } };
+  assert.equal(initialBody.profile.email, 'exe.arpan45@gmail.com');
+  const invalid = await fetch(`${baseUrl}/api/admin/profile`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ displayName: '', avatarUrl: 'invalid-url' }),
+  });
+  assert.equal(invalid.status, 400);
+  const saved = await fetch(`${baseUrl}/api/admin/profile`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ displayName: 'NOVA Admin', avatarUrl: 'https://example.com/avatar.png' }),
+  });
+  assert.equal(saved.status, 200);
+  const savedBody = await saved.json() as { profile: { displayName: string; avatarUrl: string; email: string } };
+  assert.equal(savedBody.profile.displayName, 'NOVA Admin');
+  assert.equal(savedBody.profile.avatarUrl, 'https://example.com/avatar.png');
+  assert.equal(savedBody.profile.email, 'exe.arpan45@gmail.com');
+  const reloaded = await fetch(`${baseUrl}/api/admin/profile`, { headers: { Authorization: `Bearer ${ownerToken}` } });
+  const reloadedBody = await reloaded.json() as { profile: { displayName: string } };
+  assert.equal(reloadedBody.profile.displayName, 'NOVA Admin');
+});
+
 test('Operations Suite is owner-protected, rejects invalid public feedback, and fails closed without Supabase', async () => {
   const invalidFeedback = await fetch(`${baseUrl}/api/support/feedback`, {
     method: 'POST',
