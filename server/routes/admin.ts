@@ -288,9 +288,9 @@ export function createApiRouter(): Router {
       const unreadMessages = (
         db.prepare("SELECT COUNT(*) as c FROM admin_contact_messages WHERE status = 'unread'").get() as { c: number }
       ).c;
-      const unreadNotifications = (
-        db.prepare("SELECT COUNT(*) as c FROM admin_notifications WHERE status = 'unread'").get() as { c: number }
-      ).c;
+      const unreadNotifications = isSupabaseServerConfigured()
+        ? (await supabaseJson<Array<{ id: string }>>('/rest/v1/admin_notifications?status=eq.unread&select=id')).length
+        : (db.prepare("SELECT COUNT(*) as c FROM admin_notifications WHERE status = 'unread'").get() as { c: number }).c;
       const recentAuditLogs = db
         .prepare('SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT 10')
         .all() as unknown as AdminAuditLogRecord[];
@@ -1519,10 +1519,25 @@ export function createApiRouter(): Router {
     const status = cleanStr(req.query.status, 20);
     try {
       // Public NOVA feedback triggers write to Supabase; read from that same source.
-      let notifications: AdminNotificationRecord[] = isSupabaseServerConfigured()
-        ? await supabaseJson<AdminNotificationRecord[]>('/rest/v1/admin_notifications?select=*&order=created_at.desc&limit=100')
-        : getDb().prepare('SELECT * FROM admin_notifications ORDER BY created_at DESC LIMIT 100').all() as unknown as AdminNotificationRecord[];
-      const unreadCount = notifications.filter((n) => n.status === 'unread').length;
+      let notifications: AdminNotificationRecord[];
+      let unreadCount = 0;
+      if (isSupabaseServerConfigured()) {
+        const [rows, countResponse] = await Promise.all([
+          supabaseJson<AdminNotificationRecord[]>('/rest/v1/admin_notifications?select=*&order=created_at.desc&limit=100'),
+          supabaseServiceFetch('/rest/v1/admin_notifications?select=id&status=eq.unread', {
+            headers: { Prefer: 'count=exact', Range: '0-0' },
+          }),
+        ]);
+        if (!countResponse.ok) throw new Error(`Unable to count unread notifications (${countResponse.status}).`);
+        await countResponse.text();
+        const contentRange = countResponse.headers.get('content-range') || '';
+        const exactCount = Number(contentRange.split('/').pop());
+        notifications = rows;
+        unreadCount = Number.isFinite(exactCount) ? exactCount : rows.filter((n) => n.status === 'unread').length;
+      } else {
+        notifications = getDb().prepare('SELECT * FROM admin_notifications ORDER BY created_at DESC LIMIT 100').all() as unknown as AdminNotificationRecord[];
+        unreadCount = (getDb().prepare("SELECT COUNT(*) as c FROM admin_notifications WHERE status = 'unread'").get() as { c: number }).c;
+      }
       if (status && ['unread', 'read', 'archived'].includes(status)) {
         notifications = notifications.filter((n) => n.status === status);
       }
