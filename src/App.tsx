@@ -17,6 +17,7 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ de
 const SecurityPage = lazy(() => import('./pages/SecurityPage').then((m) => ({ default: m.SecurityPage })));
 const IntegrationsPage = lazy(() => import('./pages/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage })));
 const OperationsPage = lazy(() => import('./pages/OperationsPage').then((m) => ({ default: m.OperationsPage })));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
 const PublicFeedbackPage = lazy(() => import('./pages/PublicFeedbackPage').then((m) => ({ default: m.PublicFeedbackPage })));
 
 const PageLoader: React.FC = () => (
@@ -182,6 +183,7 @@ export default function App() {
         {section === 'security' && <SecurityPage />}
         {section === 'integrations' && <IntegrationsPage />}
         {section === 'operations' && <OperationsPage globalQuery={globalQuery} onGlobalQueryChange={setGlobalQuery} onNavigate={setSection} />}
+        {section === 'notifications' && <NotificationsPage notifications={notifications} unreadCount={unreadNotifications} onUpdate={handleUpdateNotification} onBulkUpdate={handleBulkUpdateNotifications} onRefresh={() => void fetchNotifications()} refreshing={notificationRefreshing} error={notificationError} />}
       </Suspense>
     </Layout>
   );
