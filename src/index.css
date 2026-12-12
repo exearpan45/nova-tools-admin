@@ -22,3 +22,14 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* NOVA Pulse panel: polished popover entrance and subtle notification reveal. */
+@keyframes novaPulsePanelIn { from { opacity: 0; transform: translate3d(0, -7px, 0) scale(.985); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+@keyframes novaPulseItemIn { from { opacity: 0; transform: translate3d(0, 5px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+.nova-pulse-panel { transform-origin: top right; animation: novaPulsePanelIn 180ms cubic-bezier(.2,.8,.2,1) both; }
+.nova-pulse-item { animation: novaPulseItemIn 220ms ease-out both; }
+.nova-pulse-item:nth-child(2) { animation-delay: 18ms; }
+.nova-pulse-item:nth-child(3) { animation-delay: 36ms; }
+.nova-pulse-item:nth-child(4) { animation-delay: 54ms; }
+@media (prefers-reduced-motion: reduce) { .nova-pulse-panel, .nova-pulse-item { animation: none !important; } }
