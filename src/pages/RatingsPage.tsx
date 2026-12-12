@@ -32,6 +32,19 @@ interface RatingsResponse {
   moderationLog: ModerationEntry[];
 }
 
+interface FeedbackItem {
+  id: string;
+  type: 'tool' | 'website';
+  tool_slug: string;
+  rating: number;
+  category: string;
+  comment: string;
+  status: string;
+  page_path: string;
+  device_category: string;
+  created_at: string;
+}
+
 export const RatingsPage: React.FC = () => {
   const [data, setData] = useState<RatingsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,6 +54,9 @@ export const RatingsPage: React.FC = () => {
   const [moderationReason, setModerationReason] = useState('');
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
+  const [feedbackConfigured, setFeedbackConfigured] = useState(true);
+  const [feedbackError, setFeedbackError] = useState('');
 
   const load = async (refresh = false) => {
     setLoading(true);
@@ -48,6 +64,14 @@ export const RatingsPage: React.FC = () => {
     try {
       const res = await apiRequest<RatingsResponse>(`/api/admin/ratings${refresh ? '?refresh=true' : ''}`);
       setData(res);
+      try {
+        const feedbackRes = await apiRequest<{ configured: boolean; items: FeedbackItem[] }>('/api/admin/feedback');
+        setFeedbackConfigured(feedbackRes.configured);
+        setFeedback(feedbackRes.items || []);
+        setFeedbackError('');
+      } catch (feedbackErr) {
+        setFeedbackError(feedbackErr instanceof Error ? feedbackErr.message : 'Unable to load submitted feedback.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load ratings.');
     } finally {
@@ -292,6 +316,43 @@ export const RatingsPage: React.FC = () => {
               </table>
             </div>
           </div>
+
+          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0D1322]">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4 dark:border-slate-800">
+              <div>
+                <h2 className="text-sm font-semibold">Feedback & Comments</h2>
+                <p className="mt-1 text-xs text-slate-500">Actual submissions from the NOVA Tools feedback forms.</p>
+              </div>
+              <span className="rounded-full bg-indigo-500/10 px-3 py-1 text-xs font-semibold text-indigo-500">{feedback.length} submissions</span>
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+              {feedbackError ? (
+                <p role="alert" className="p-5 text-xs text-rose-500">{feedbackError}</p>
+              ) : !feedbackConfigured ? (
+                <p className="p-5 text-xs text-slate-500">Feedback storage is not connected. No sample data is shown.</p>
+              ) : feedback.length === 0 ? (
+                <p className="p-8 text-center text-xs text-slate-500">No feedback has been submitted yet.</p>
+              ) : feedback.map((item) => (
+                <article key={item.type + ':' + item.id} className="space-y-2 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-md bg-indigo-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-indigo-500">{item.type === 'tool' ? 'Tool feedback' : 'Website feedback'}</span>
+                      {item.tool_slug && <span className="font-mono text-xs text-slate-500">{item.tool_slug}</span>}
+                      <span className="text-xs font-semibold text-amber-500">{item.rating}/5 ★</span>
+                    </div>
+                    <time className="text-[11px] text-slate-500">{item.created_at ? new Date(item.created_at).toLocaleString() : 'Time unavailable'}</time>
+                  </div>
+                  <p className="text-sm text-slate-800 dark:text-slate-200">{item.comment || 'No written comment was provided.'}</p>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                    {item.category && <span>Type: {item.category}</span>}
+                    {item.page_path && <span>Page: {item.page_path}</span>}
+                    {item.device_category && <span>Device: {item.device_category}</span>}
+                    <span>Status: {item.status}</span>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
         </>
       )}
     </div>
