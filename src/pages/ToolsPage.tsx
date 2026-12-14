@@ -46,6 +46,8 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [revisions, setRevisions] = useState<Array<{ id: string; actor: string; createdAt: string; action?: string }>>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
 
   useEffect(() => {
     setSearch(globalQuery);
@@ -114,7 +116,30 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
     }
   };
 
-  const openEditor = (tool: NovaTool) => {
+  const loadRevisions = async (toolId: string) => {
+    setHistoryBusy(true);
+    try {
+      const result = await apiRequest<{ revisions: Array<{ id: string; actor: string; createdAt: string; action?: string }> }>(`/api/admin/tools/${encodeURIComponent(toolId)}/revisions`);
+      setRevisions(result.revisions || []);
+    } catch (err) {
+      setRevisions([]);
+      setSaveError(err instanceof Error ? err.message : 'Could not load revision history.');
+    } finally { setHistoryBusy(false); }
+  };
+
+  const rollbackRevision = async (revisionId: string) => {
+    if (!editing || !window.confirm('Restore this previous tool version? The current version will be kept in history.')) return;
+    setHistoryBusy(true); setSaveError(null); setSaveMessage(null);
+    try {
+      const result = await apiRequest<{ githubCommit: { commitSha: string } }>(`/api/admin/tools/${encodeURIComponent(editing.id)}/rollback/${encodeURIComponent(revisionId)}`, { method: 'POST' });
+      setSaveMessage(`Previous version restored. Commit ${result.githubCommit.commitSha.slice(0, 7)}. Public deployment is rebuilding.`);
+      await loadRevisions(editing.id);
+      await loadTools(false);
+    } catch (err) { setSaveError(err instanceof Error ? err.message : 'Rollback failed.'); }
+    finally { setHistoryBusy(false); }
+  };
+
+  const openEditor = (tool: NovaTool) {
     setEditing(tool);
     setForm({
       name: tool.name,
@@ -130,6 +155,8 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
     });
     setSaveMessage(null);
     setSaveError(null);
+    setRevisions([]);
+    void loadRevisions(tool.id);
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -153,7 +180,7 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
       setSaveMessage(
         res.githubCommit
           ? `Committed to ${res.githubCommit.branch} (${res.githubCommit.commitSha.slice(0, 7)}).`
-          : 'Metadata override saved to admin store.'
+          : 'Saved to admin store.'
       );
       await loadTools(false);
     } catch (err) {
@@ -527,8 +554,8 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
                   <label className="flex items-start gap-2 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={form.commitToGitHub}
-                      onChange={(e) => setForm({ ...form, commitToGitHub: e.target.checked })}
+                      checked={true}
+                      readOnly
                       disabled={!data?.githubWriteConfigured}
                       className="mt-0.5"
                     />
@@ -536,12 +563,30 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
                       <span className="font-medium">Commit patch manifest to GitHub branch</span>
                       <p className="text-[11px] text-slate-500">
                         {data?.githubWriteConfigured
-                          ? 'Commits validated patch to feature/nova-control-center-updates without altering production directly.'
+                          ? 'Validated changes are committed to the public main branch. Vercel rebuilds the live website automatically.'
                           : 'Requires server-side GITHUB_TOKEN to commit to exearpan45/Nova-Tools.'}
                       </p>
                     </div>
                   </label>
                 </div>
+
+                <section className="pt-4 border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold">Version history & rollback</h3>
+                    <button type="button" onClick={() => void loadRevisions(editing.id)} className="text-indigo-600 hover:underline">Refresh</button>
+                  </div>
+                  {historyBusy && revisions.length === 0 ? <p className="mt-2 text-slate-500">Loading revisions…</p> :
+                    revisions.length === 0 ? <p className="mt-2 text-slate-500">No published revisions yet. Save a change to create the first restore point.</p> :
+                    <div className="mt-2 max-h-48 space-y-2 overflow-y-auto">
+                      {revisions.map((revision) => <div key={revision.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-800">
+                        <div className="min-w-0">
+                          <div className="font-medium">{revision.action === 'rollback' ? 'Rollback point' : 'Published version'}</div>
+                          <div className="text-[10px] text-slate-500">{new Date(revision.createdAt).toLocaleString()} · {revision.actor}</div>
+                        </div>
+                        <button type="button" disabled={historyBusy} onClick={() => void rollbackRevision(revision.id)} className="shrink-0 rounded-md border border-amber-300 px-2 py-1 text-[10px] font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50 dark:border-amber-800 dark:text-amber-300">Restore</button>
+                      </div>)}
+                    </div>}
+                </section>
 
                 <div className="pt-4 flex items-center justify-end gap-2">
                   <button
