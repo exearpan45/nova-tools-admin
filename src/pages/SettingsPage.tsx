@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Save, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Save, CheckCircle2, AlertTriangle, RefreshCw } from 'lucide-react';
 import { apiRequest } from '../api/client';
 
 interface SiteSettings {
@@ -26,6 +26,7 @@ export const SettingsPage: React.FC = () => {
   const [revisions, setRevisions] = useState<Array<{ id: string; actor: string; createdAt: string; action?: string }>>([]);
   const [restoring, setRestoring] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [confirmSensitive, setConfirmSensitive] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -44,7 +45,7 @@ export const SettingsPage: React.FC = () => {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [loadAttempt]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,8 +84,24 @@ export const SettingsPage: React.FC = () => {
     finally { setRestoring(false); }
   };
 
-  if (loading || !settings) {
-    return <div className="py-12 text-center text-xs text-slate-500">Loading configuration...</div>;
+  if (loading && !settings) {
+    return <div className="mx-auto max-w-xl py-16 text-center">
+      <RefreshCw className="mx-auto h-6 w-6 animate-spin text-indigo-500" />
+      <p className="mt-3 text-sm font-medium text-slate-700 dark:text-slate-200">Loading website configuration</p>
+      <p className="mt-1 text-xs text-slate-500">Connecting to the admin API and settings database…</p>
+      <p className="mt-2 text-[11px] text-slate-400">This request will time out with a useful error instead of spinning forever.</p>
+    </div>;
+  }
+  if (!settings) {
+    return <div className="mx-auto max-w-xl rounded-2xl border border-red-200 bg-red-50 p-6 text-center dark:border-red-900 dark:bg-red-950/20">
+      <AlertTriangle className="mx-auto h-7 w-7 text-red-500" />
+      <h1 className="mt-3 text-lg font-semibold text-red-800 dark:text-red-200">Settings could not be loaded</h1>
+      <p role="alert" className="mt-2 break-words text-sm text-red-700 dark:text-red-300">{error || 'The server did not return a configuration.'}</p>
+      <button type="button" onClick={() => { setError(null); setLoading(true); setLoadAttempt(v => v + 1); }}
+        className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-500">
+        <RefreshCw className="h-4 w-4" /> Retry loading
+      </button>
+    </div>;
   }
 
   return (
