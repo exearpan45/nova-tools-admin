@@ -1494,66 +1494,136 @@ export function createApiRouter(): Router {
     }
   });
 
-  admin.get('/settings', (_req: Request, res: Response) => {
-    const db = getDb();
-    const row = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config'").get() as AdminSettingRecord | undefined;
-    res.json({
-      settings: row ? JSON.parse(row.value) : {},
-      updatedBy: row?.updated_by || null,
-      updatedAt: row?.updated_at || null,
-    });
+  admin.get('/settings', async (_req: Request, res: Response) => {
+    try {
+      let row: AdminSettingRecord | undefined;
+      let historyRow: AdminSettingRecord | undefined;
+      if (isSupabaseServerConfigured()) {
+        const rows = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config&select=*');
+        const historyRows = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config_history&select=*');
+        row = rows[0]; historyRow = historyRows[0];
+      } else {
+        const db = getDb();
+        row = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config'").get() as AdminSettingRecord | undefined;
+        historyRow = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config_history'").get() as AdminSettingRecord | undefined;
+      }
+      res.json({
+        settings: row ? JSON.parse(row.value) : {},
+        updatedBy: row?.updated_by || null,
+        updatedAt: row?.updated_at || null,
+        revisions: historyRow ? JSON.parse(historyRow.value) : [],
+      });
+    } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to load settings.' }); }
   });
 
-  admin.put('/settings', (req: Request, res: Response) => {
+  admin.put('/settings', async (req: Request, res: Response) => {
     const incoming = req.body?.settings;
     if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
-      res.status(400).json({ error: 'Valid settings object is required.' });
-      return;
+      res.status(400).json({ error: 'Valid settings object is required.' }); return;
     }
+    try {
+      const sanitized = {
+        siteName: cleanStr(incoming.siteName, 100) || 'NOVA Tools',
+        siteDescription: cleanStr(incoming.siteDescription, 400),
+        publicUrl: cleanStr(incoming.publicUrl, 200) || 'https://nova-tools-dun.vercel.app',
+        logoUrl: cleanStr(incoming.logoUrl, 200),
+        contactEmail: cleanStr(incoming.contactEmail, 150) || 'exe.arpan45@gmail.com',
+        githubRepoUrl: cleanStr(incoming.githubRepoUrl, 200) || 'https://github.com/exearpan45/Nova-Tools',
+        announcementBanner: {
+          enabled: Boolean(incoming.announcementBanner?.enabled),
+          text: cleanStr(incoming.announcementBanner?.text, 240),
+          linkUrl: cleanStr(incoming.announcementBanner?.linkUrl, 200),
+        },
+        maintenanceMode: Boolean(incoming.maintenanceMode),
+        defaultTheme: ['dark', 'light', 'system'].includes(incoming.defaultTheme) ? incoming.defaultTheme : 'dark',
+        featureFlags: {
+          ratingsEnabled: incoming.featureFlags?.ratingsEnabled !== false,
+          contactFormEnabled: incoming.featureFlags?.contactFormEnabled !== false,
+          guidesEnabled: incoming.featureFlags?.guidesEnabled !== false,
+          pwaEnabled: incoming.featureFlags?.pwaEnabled !== false,
+        },
+      };
+      const now = new Date().toISOString();
+      let previous: Record<string, unknown> | null = null;
+      let history: Array<Record<string, unknown>> = [];
+      if (isSupabaseServerConfigured()) {
+        const rows = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config&select=*');
+        const hist = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config_history&select=*');
+        previous = rows[0]?.value ? JSON.parse(rows[0].value) : null;
+        history = hist[0]?.value ? JSON.parse(hist[0].value) : [];
+      } else {
+        const db = getDb();
+        const old = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config'").get() as AdminSettingRecord | undefined;
+        const hist = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config_history'").get() as AdminSettingRecord | undefined;
+        previous = old?.value ? JSON.parse(old.value) : null;
+        history = hist?.value ? JSON.parse(hist.value) : [];
+      }
+      const revision = { id: crypto.randomUUID(), actor: req.owner!.email, createdAt: now, before: previous, after: sanitized, action: 'update' };
+      history = [...history, revision].slice(-100);
+      if (isSupabaseServerConfigured()) {
+        await supabaseJson('/rest/v1/admin_settings?on_conflict=key', {
+          method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify([
+            { key: 'site_config', value: JSON.stringify(sanitized), is_public: 1, updated_by: req.owner!.email, updated_at: now },
+            { key: 'site_config_history', value: JSON.stringify(history), is_public: 0, updated_by: req.owner!.email, updated_at: now },
+          ]),
+        });
+      } else {
+        const db = getDb();
+        db.prepare(`INSERT INTO admin_settings (key, value, is_public, updated_by, updated_at)
+          VALUES ('site_config', ?, 1, ?, ?)
+          ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=excluded.updated_at`
+        ).run(JSON.stringify(sanitized), req.owner!.email, now);
+        db.prepare(`INSERT INTO admin_settings (key, value, is_public, updated_by, updated_at)
+          VALUES ('site_config_history', ?, 0, ?, ?)
+          ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=excluded.updated_at`
+        ).run(JSON.stringify(history), req.owner!.email, now);
+      }
+      recordAuditLog({ actorId: req.owner!.email, action: 'settings.update', targetType: 'site_config', targetId: 'site_config',
+        result: 'success', metadata: { maintenanceMode: sanitized.maintenanceMode, revisionId: revision.id } });
+      res.json({ ok: true, settings: sanitized, updatedAt: now, revisions: history });
+    } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to save settings.' }); }
+  });
 
-    const db = getDb();
-    const now = new Date().toISOString();
-    const sanitized = {
-      siteName: cleanStr(incoming.siteName, 100) || 'NOVA Tools',
-      siteDescription: cleanStr(incoming.siteDescription, 400),
-      publicUrl: cleanStr(incoming.publicUrl, 200) || 'https://nova-tools-dun.vercel.app',
-      logoUrl: cleanStr(incoming.logoUrl, 200),
-      contactEmail: cleanStr(incoming.contactEmail, 150) || 'exe.arpan45@gmail.com',
-      githubRepoUrl: cleanStr(incoming.githubRepoUrl, 200) || 'https://github.com/exearpan45/Nova-Tools',
-      announcementBanner: {
-        enabled: Boolean(incoming.announcementBanner?.enabled),
-        text: cleanStr(incoming.announcementBanner?.text, 240),
-        linkUrl: cleanStr(incoming.announcementBanner?.linkUrl, 200),
-      },
-      maintenanceMode: Boolean(incoming.maintenanceMode),
-      defaultTheme: ['dark', 'light', 'system'].includes(incoming.defaultTheme) ? incoming.defaultTheme : 'dark',
-      featureFlags: {
-        ratingsEnabled: incoming.featureFlags?.ratingsEnabled !== false,
-        contactFormEnabled: incoming.featureFlags?.contactFormEnabled !== false,
-        guidesEnabled: incoming.featureFlags?.guidesEnabled !== false,
-        pwaEnabled: incoming.featureFlags?.pwaEnabled !== false,
-      },
-    };
-
-    db.prepare(
-      `INSERT INTO admin_settings (key, value, is_public, updated_by, updated_at)
-       VALUES ('site_config', ?, 1, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET
-         value = excluded.value,
-         updated_by = excluded.updated_by,
-         updated_at = excluded.updated_at`
-    ).run(JSON.stringify(sanitized), req.owner!.email, now);
-
-    recordAuditLog({
-      actorId: req.owner!.email,
-      action: 'settings.update',
-      targetType: 'site_config',
-      targetId: 'site_config',
-      result: 'success',
-      metadata: { maintenanceMode: sanitized.maintenanceMode },
-    });
-
-    res.json({ ok: true, settings: sanitized, updatedAt: now });
+  admin.post('/settings/rollback/:revisionId', async (req: Request, res: Response) => {
+    try {
+      const revisionId = cleanStr(req.params.revisionId, 100);
+      let history: Array<Record<string, unknown>> = [];
+      let current: Record<string, unknown> | null = null;
+      if (isSupabaseServerConfigured()) {
+        const rows = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config&select=*');
+        const hist = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config_history&select=*');
+        current = rows[0]?.value ? JSON.parse(rows[0].value) : null;
+        history = hist[0]?.value ? JSON.parse(hist[0].value) : [];
+      } else {
+        const db = getDb();
+        const row = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config'").get() as AdminSettingRecord | undefined;
+        const hist = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config_history'").get() as AdminSettingRecord | undefined;
+        current = row?.value ? JSON.parse(row.value) : null;
+        history = hist?.value ? JSON.parse(hist.value) : [];
+      }
+      const target = history.find((item) => item.id === revisionId);
+      if (!target || !target.before || typeof target.before !== 'object') { res.status(404).json({ error: 'This revision has no restorable previous configuration.' }); return; }
+      const restored = target.before as Record<string, unknown>;
+      const now = new Date().toISOString();
+      history = [...history, { id: crypto.randomUUID(), actor: req.owner!.email, createdAt: now, before: current, after: restored, action: 'rollback', restoredRevisionId: revisionId }].slice(-100);
+      if (isSupabaseServerConfigured()) {
+        await supabaseJson('/rest/v1/admin_settings?on_conflict=key', {
+          method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify([
+            { key: 'site_config', value: JSON.stringify(restored), is_public: 1, updated_by: req.owner!.email, updated_at: now },
+            { key: 'site_config_history', value: JSON.stringify(history), is_public: 0, updated_by: req.owner!.email, updated_at: now },
+          ]),
+        });
+      } else {
+        const db = getDb();
+        db.prepare("UPDATE admin_settings SET value = ?, updated_by = ?, updated_at = ? WHERE key = 'site_config'").run(JSON.stringify(restored), req.owner!.email, now);
+        db.prepare("UPDATE admin_settings SET value = ?, updated_by = ?, updated_at = ? WHERE key = 'site_config_history'").run(JSON.stringify(history), req.owner!.email, now);
+      }
+      recordAuditLog({ actorId: req.owner!.email, action: 'settings.rollback', targetType: 'site_config', targetId: 'site_config',
+        result: 'success', metadata: { revisionId } });
+      res.json({ ok: true, settings: restored, updatedAt: now, revisions: history });
+    } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to restore settings.' }); }
   });
 
   // 11. Security & Audit Logs
