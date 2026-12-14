@@ -412,90 +412,111 @@ export function createApiRouter(): Router {
       const toolId = cleanStr(req.params.toolId, 100);
       const snapshot = await getNovaSourceSnapshot(false);
       const existing = snapshot.tools.find((tool) => tool.id === toolId);
-      if (!existing) {
-        res.status(404).json({ error: `Tool "${toolId}" not found in NOVA Tools registry.` });
-        return;
-      }
+      if (!existing) { res.status(404).json({ error: `Tool "${toolId}" not found in NOVA Tools registry.` }); return; }
+
       const name = req.body?.name !== undefined ? cleanStr(req.body.name, 120) : existing.name;
       const slug = req.body?.slug !== undefined ? cleanStr(req.body.slug, 100) : existing.slug;
       const description = req.body?.description !== undefined ? cleanStr(req.body.description, 400) : existing.description;
       const suite = req.body?.suite !== undefined ? cleanStr(req.body.suite, 40) : existing.suite;
       const seoTitle = req.body?.seoTitle !== undefined ? cleanStr(req.body.seoTitle, 160) : existing.seoTitle;
       const seoDescription = req.body?.seoDescription !== undefined ? cleanStr(req.body.seoDescription, 320) : existing.seoDescription;
-      const status = cleanStr(req.body?.status, 20) || 'active';
-      const visible = req.body?.visible !== undefined ? Boolean(req.body.visible) : true;
+      const status = cleanStr(req.body?.status, 20) || existing.status || 'active';
+      const visible = req.body?.visible !== undefined ? Boolean(req.body.visible) : existing.visible !== false;
       const featured = req.body?.featured !== undefined ? Boolean(req.body.featured) : Boolean(existing.featured);
-      const commitToGitHub = Boolean(req.body?.commitToGitHub);
-      if (!name || description.length < 10) {
-        res.status(400).json({ error: 'Tool name and a description of at least 10 characters are required.' });
-        return;
-      }
-      if (!validSlug(slug)) {
-        res.status(400).json({ error: 'Slug must be lowercase alphanumeric with hyphens only.' });
-        return;
-      }
-      if (snapshot.tools.some((tool) => tool.id !== toolId && tool.slug === slug)) {
-        res.status(409).json({ error: `Duplicate slug "${slug}" already exists in the NOVA Tools registry.` });
-        return;
-      }
-      if (!['active', 'disabled', 'archived'].includes(status)) {
-        res.status(400).json({ error: 'Invalid tool status.' });
-        return;
-      }
-      const patchPayload = { name, slug, description, suite, seoTitle, seoDescription };
-      const now = new Date().toISOString();
-      let githubResult: Awaited<ReturnType<typeof commitToNovaGitHub>> | null = null;
-      if (commitToGitHub) {
-        const manifestContent = JSON.stringify({
-          toolId, updatedBy: req.owner!.email, updatedAt: now,
-          changes: { ...patchPayload, status, visible, featured },
-        }, null, 2);
-        githubResult = await commitToNovaGitHub({
-          filePath: `admin-patches/tools/${toolId}.json`,
-          content: manifestContent,
-          commitMessage: `chore(admin): update tool metadata for ${toolId}`,
-          actorEmail: req.owner!.email,
-          branchName: cleanStr(req.body?.branchName, 80) || 'feature/nova-control-center-updates',
-        });
-        if (!githubResult.ok) {
-          res.status(githubResult.status).json({ error: githubResult.error, savedLocally: false });
-          return;
-        }
-      }
-      const row = {
-        tool_id: toolId, slug, status, is_visible: visible, featured,
-        pending_patch: patchPayload,
-        last_synced_sha: githubResult?.ok ? githubResult.commitSha : null,
-        updated_by: req.owner!.email, updated_at: now,
+      if (!name || description.length < 10) { res.status(400).json({ error: 'Tool name and a description of at least 10 characters are required.' }); return; }
+      if (!validSlug(slug)) { res.status(400).json({ error: 'Slug must be lowercase alphanumeric with hyphens only.' }); return; }
+      if (snapshot.tools.some((tool) => tool.id !== toolId && tool.slug === slug)) { res.status(409).json({ error: `Duplicate slug "${slug}" already exists in the NOVA Tools registry.` }); return; }
+      if (!['active', 'disabled', 'archived'].includes(status)) { res.status(400).json({ error: 'Invalid tool status.' }); return; }
+      if (!snapshot.suites.some((item) => item.id === suite)) { res.status(400).json({ error: 'Choose a valid suite from the public registry.' }); return; }
+
+      const filePath = 'src/data/adminToolOverrides.json';
+      const rawManifest = await fetchRepoRawFile(filePath);
+      const manifest = JSON.parse(rawManifest) as {
+        schemaVersion?: number;
+        overrides?: Record<string, Record<string, unknown>>;
+        revisions?: Array<Record<string, unknown>>;
       };
+      const overrides = manifest.overrides || {};
+      const before = overrides[toolId] || null;
+      const after = { name, slug, description, suite, seoTitle, seoDescription, status, visible, featured };
+      const now = new Date().toISOString();
+      const revision = { id: crypto.randomUUID(), toolId, actor: req.owner!.email, createdAt: now, before, after, action: 'update' };
+      const nextManifest = {
+        schemaVersion: 1,
+        overrides: { ...overrides, [toolId]: after },
+        revisions: [...(manifest.revisions || []), revision].slice(-300),
+      };
+      const githubResult = await commitToNovaGitHub({
+        filePath,
+        content: JSON.stringify(nextManifest, null, 2) + '\n',
+        commitMessage: `admin: publish tool metadata for ${toolId}`,
+        actorEmail: req.owner!.email,
+        branchName: 'main',
+      });
+      if (!githubResult.ok) { res.status(githubResult.status).json({ error: githubResult.error, savedLocally: false }); return; }
+
+      const row = { tool_id: toolId, slug, status, is_visible: visible, featured,
+        pending_patch: after, last_synced_sha: githubResult.commitSha, updated_by: req.owner!.email, updated_at: now };
       if (isSupabaseServerConfigured()) {
         await supabaseJson('/rest/v1/admin_tool_overrides?on_conflict=tool_id', {
-          method: 'POST',
-          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-          body: JSON.stringify([row]),
+          method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([row]),
         });
       } else {
-        const db = getDb();
-        db.prepare(`INSERT INTO admin_tool_overrides
+        getDb().prepare(`INSERT INTO admin_tool_overrides
           (tool_id, slug, status, is_visible, featured, pending_patch, last_synced_sha, updated_by, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(tool_id) DO UPDATE SET slug=excluded.slug, status=excluded.status,
           is_visible=excluded.is_visible, featured=excluded.featured, pending_patch=excluded.pending_patch,
-          last_synced_sha=COALESCE(excluded.last_synced_sha, admin_tool_overrides.last_synced_sha),
-          updated_by=excluded.updated_by, updated_at=excluded.updated_at`
-        ).run(toolId, slug, status, visible ? 1 : 0, featured ? 1 : 0, JSON.stringify(patchPayload),
-          row.last_synced_sha, req.owner!.email, now);
+          last_synced_sha=excluded.last_synced_sha, updated_by=excluded.updated_by, updated_at=excluded.updated_at`
+        ).run(toolId, slug, status, visible ? 1 : 0, featured ? 1 : 0, JSON.stringify(after), githubResult.commitSha, req.owner!.email, now);
       }
-      recordAuditLog({
-        actorId: req.owner!.email, action: 'tool.update', targetType: 'tool', targetId: toolId,
-        result: 'success', metadata: { status, visible, featured, commitToGitHub },
-      });
-      await writeAdminAudit(req.owner!.email, 'tool.update', 'tool', toolId, { status, visible, featured });
-      res.json({ ok: true, toolId, updatedAt: now, persisted: isSupabaseServerConfigured(),
-        githubCommit: githubResult && githubResult.ok ? githubResult : null });
+      recordAuditLog({ actorId: req.owner!.email, action: 'tool.publish_update', targetType: 'tool', targetId: toolId,
+        result: 'success', metadata: { status, visible, featured, commitSha: githubResult.commitSha } });
+      await writeAdminAudit(req.owner!.email, 'tool.publish_update', 'tool', toolId, { status, visible, featured, commitSha: githubResult.commitSha });
+      res.json({ ok: true, toolId, updatedAt: now, persisted: isSupabaseServerConfigured(), githubCommit: githubResult,
+        note: 'Published to the public source branch. The public site updates after its production build completes.' });
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to save tool settings.' });
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to publish tool settings.' });
     }
+  });
+
+  admin.get('/tools/:toolId/revisions', async (req: Request, res: Response) => {
+    try {
+      const toolId = cleanStr(req.params.toolId, 100);
+      const manifest = JSON.parse(await fetchRepoRawFile('src/data/adminToolOverrides.json')) as { revisions?: Array<Record<string, unknown>> };
+      const revisions = (manifest.revisions || []).filter((item) => item.toolId === toolId).slice().reverse();
+      res.json({ revisions });
+    } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to load tool history.' }); }
+  });
+
+  admin.post('/tools/:toolId/rollback/:revisionId', async (req: Request, res: Response) => {
+    try {
+      const toolId = cleanStr(req.params.toolId, 100);
+      const revisionId = cleanStr(req.params.revisionId, 100);
+      const manifest = JSON.parse(await fetchRepoRawFile('src/data/adminToolOverrides.json')) as {
+        schemaVersion?: number; overrides?: Record<string, Record<string, unknown>>; revisions?: Array<Record<string, unknown>>;
+      };
+      const revisions = manifest.revisions || [];
+      const target = revisions.find((item) => item.id === revisionId && item.toolId === toolId);
+      if (!target) { res.status(404).json({ error: 'Revision not found.' }); return; }
+      const current = (manifest.overrides || {})[toolId] || null;
+      const restore = target.before && typeof target.before === 'object' ? target.before as Record<string, unknown> : null;
+      const overrides = { ...(manifest.overrides || {}) };
+      if (restore) overrides[toolId] = restore; else delete overrides[toolId];
+      const now = new Date().toISOString();
+      const next = { schemaVersion: 1, overrides, revisions: [...revisions, {
+        id: crypto.randomUUID(), toolId, actor: req.owner!.email, createdAt: now, before: current,
+        after: restore, action: 'rollback', restoredRevisionId: revisionId,
+      }].slice(-300) };
+      const githubResult = await commitToNovaGitHub({
+        filePath: 'src/data/adminToolOverrides.json', content: JSON.stringify(next, null, 2) + '\n',
+        commitMessage: `admin: rollback tool metadata for ${toolId}`, actorEmail: req.owner!.email, branchName: 'main',
+      });
+      if (!githubResult.ok) { res.status(githubResult.status).json({ error: githubResult.error }); return; }
+      recordAuditLog({ actorId: req.owner!.email, action: 'tool.rollback', targetType: 'tool', targetId: toolId,
+        result: 'success', metadata: { revisionId, commitSha: githubResult.commitSha } });
+      res.json({ ok: true, toolId, githubCommit: githubResult, restoredRevisionId: revisionId, updatedAt: now });
+    } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to roll back tool.' }); }
   });
 
   admin.get('/categories', async (_req: Request, res: Response) => {
