@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Trash2, Eye, EyeOff, ArrowUp, ArrowDown, ExternalLink } from 'lucide-react';
+import { Plus, Trash2, Eye, EyeOff, ArrowUp, ArrowDown, ExternalLink, History, RotateCcw, X } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import type { NovaCategory } from '../types/admin';
 
@@ -12,6 +12,9 @@ export const CategoriesPage: React.FC = () => {
   const [newCat, setNewCat] = useState({ id: '', name: '', description: '', icon: 'Layers', accentColor: '#6366f1' });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState({ name: '', description: '', icon: 'Layers', accentColor: '#6366f1' });
+  const [historyFor, setHistoryFor] = useState<NovaCategory | null>(null);
+  const [history, setHistory] = useState<Array<{ id: string; actor: string; createdAt: string; action?: string }>>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -66,6 +69,26 @@ export const CategoriesPage: React.FC = () => {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Update failed.');
     }
+  };
+
+  const openHistory = async (cat: NovaCategory) => {
+    setHistoryFor(cat); setHistory([]); setHistoryBusy(true);
+    try {
+      const result = await apiRequest<{ revisions: Array<{ id: string; actor: string; createdAt: string; action?: string }> }>(`/api/admin/categories/${encodeURIComponent(cat.id)}/revisions`);
+      setHistory(result.revisions || []);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not load category history.'); }
+    finally { setHistoryBusy(false); }
+  };
+
+  const restoreCategory = async (revisionId: string) => {
+    if (!historyFor || !window.confirm('Restore this earlier suite configuration? The current version will remain in history.')) return;
+    setHistoryBusy(true); setError(null);
+    try {
+      await apiRequest(`/api/admin/categories/${encodeURIComponent(historyFor.id)}/rollback/${encodeURIComponent(revisionId)}`, { method: 'POST' });
+      setFeedback('Previous suite configuration restored. Public deployment is rebuilding.');
+      await openHistory(historyFor); await load();
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not restore suite configuration.'); }
+    finally { setHistoryBusy(false); }
   };
 
   const handleDelete = async (cat: NovaCategory) => {
@@ -268,6 +291,7 @@ export const CategoriesPage: React.FC = () => {
                             >
                               Edit
                             </button>
+                            {!cat.isCustom && <button type="button" onClick={() => void openHistory(cat)} className="h-7 px-2 rounded border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1 text-slate-500 hover:text-indigo-500" aria-label={`View history for ${cat.name}`}><History className="h-3 w-3" /> History</button>}
                             <a
                               href={`https://nova-tools-dun.vercel.app/categories`}
                               target="_blank"
@@ -298,6 +322,24 @@ export const CategoriesPage: React.FC = () => {
           </table>
         </div>
       </div>
+      {historyFor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <section className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-[#0D1322]">
+            <div className="flex items-center justify-between gap-3">
+              <div><h2 className="text-base font-semibold">Suite version history</h2><p className="text-xs text-slate-500">{historyFor.name} · {historyFor.id}</p></div>
+              <button type="button" onClick={() => setHistoryFor(null)} className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close history"><X className="h-4 w-4" /></button>
+            </div>
+            {historyBusy && history.length === 0 ? <p className="py-8 text-center text-xs text-slate-500">Loading history…</p> :
+              history.length === 0 ? <p className="py-8 text-center text-xs text-slate-500">No published suite revisions yet.</p> :
+              <div className="mt-4 max-h-[55vh] space-y-2 overflow-y-auto">
+                {history.map((revision) => <div key={revision.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                  <div><div className="text-xs font-semibold">{revision.action === 'rollback' ? 'Rollback point' : 'Published version'}</div><div className="mt-1 text-[11px] text-slate-500">{new Date(revision.createdAt).toLocaleString()} · {revision.actor}</div></div>
+                  <button type="button" disabled={historyBusy} onClick={() => void restoreCategory(revision.id)} className="inline-flex items-center gap-1 rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-700 disabled:opacity-50 dark:border-amber-800 dark:text-amber-300"><RotateCcw className="h-3 w-3" /> Restore</button>
+                </div>)}
+              </div>}
+          </section>
+        </div>
+      )}
     </div>
   );
 };
