@@ -30,6 +30,7 @@ export interface NovaSuiteItem {
   icon: string;
   description: string;
   accentColor: string;
+  visible?: boolean;
 }
 
 export interface NovaGuideItem {
@@ -485,6 +486,7 @@ async function fetchCanonicalRegistry(): Promise<CanonicalRegistry> {
           icon: String(raw.icon || 'Layers'),
           description: String(raw.description || ''),
           accentColor: String(raw.accentColor || '#6366f1'),
+          visible: raw.visible !== false,
         }]
       : []
   );
