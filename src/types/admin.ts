@@ -1,5 +1,6 @@
 export type AdminSection =
   | 'dashboard'
+  | 'control-room'
   | 'tools'
   | 'categories'
   | 'analytics'
