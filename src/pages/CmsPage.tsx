@@ -109,11 +109,15 @@ export const CmsPage: React.FC = () => {
     setError(null);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ commitSha: string; branch: string }>(
+      await apiRequest(`/api/admin/content/${encodeURIComponent(selectedId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(editForm),
+      });
+      const res = await apiRequest<{ commitSha: string; branch: string; deploymentRequired?: boolean; itemCount?: number }>(
         `/api/admin/content/${encodeURIComponent(selectedId)}/publish`,
         { method: 'POST', body: JSON.stringify({}) }
       );
-      setFeedback(`Published to ${res.branch} (${res.commitSha.slice(0, 7)}).`);
+      setFeedback(`Published to ${res.branch} (${res.commitSha.slice(0, 7)}). ${res.deploymentRequired ? 'Production deployment starts automatically; the public site updates when it is ready.' : 'The content is committed to the configured publishing branch.'}`);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Publish failed.');
