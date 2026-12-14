@@ -2,11 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { AlertCircle, AlertTriangle, Bug, Clock3, FileCode2, GitBranch, Info, RefreshCw, Search, ShieldAlert, X } from 'lucide-react';
 import type { NotificationItem } from '../types/admin';
 type Kind='all'|'errors'|'changes'; type Level='all'|'critical'|'high'|'medium'|'low';
-const changeTypes=new Set(['tools','tool','content','deployment','change','release','cms','feature']);
+const changeTypes=new Set(['content','deployment','change','release','cms']);
 const errorTypes=new Set(['incident','system','feature_error','performance','security','database','integration','error','crash']);
 const isChange=(n:NotificationItem)=>changeTypes.has((n.related_type||'').toLowerCase())||/\b(updated|changed|deployed|published|released|synced|created)\b/i.test(n.title);
 const isError=(n:NotificationItem)=>!isChange(n)&&(n.severity!=='info'||errorTypes.has((n.related_type||'').toLowerCase()));
-const levelFor=(n:NotificationItem):Exclude<Level,'all'>=>{const s=(n.title+' '+n.message).toLowerCase();if(n.severity==='error'||/critical|fatal|crash|security/.test(s))return'critical';if(n.severity==='warning'||/failed|failure|broken|timeout/.test(s))return'medium';if(errorTypes.has((n.related_type||'').toLowerCase()))return'high';return'low';};
+const levelFor=(n:NotificationItem):Exclude<Level,'all'>=>{const s=(n.title+' '+n.message).toLowerCase();if(/critical|fatal|crash|security breach|site down/.test(s))return'critical';if(n.severity==='error'||errorTypes.has((n.related_type||'').toLowerCase()))return'high';if(n.severity==='warning'||/failed|failure|broken|timeout/.test(s))return'medium';return'low';};
 const timeLabel=(v:string)=>{const d=new Date(v);return Number.isNaN(d.getTime())?'Unknown time':d.toLocaleString();};
 const styles:Record<string,string>={critical:'border-rose-500/30 bg-rose-500/10 text-rose-500',high:'border-orange-500/30 bg-orange-500/10 text-orange-500',medium:'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-300',low:'border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-300'};
 interface Props{notifications:NotificationItem[];onRefresh:()=>void;refreshing:boolean;error:string|null}
