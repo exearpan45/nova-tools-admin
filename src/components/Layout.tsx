@@ -31,6 +31,7 @@ import {
   AlertCircle,
   Info,
   UserRound,
+  Bug,
 } from 'lucide-react';
 import type { AdminSection, NotificationItem, OwnerProfile } from '../types/admin';
 
@@ -48,6 +49,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'analytics', label: 'Analytics', icon: BarChart3, group: 'Operations' },
   { id: 'operations', label: 'Operations Centre', icon: Workflow, group: 'Operations' },
   { id: 'notifications', label: 'NOVA Pulse', icon: BellRing, group: 'Operations' },
+  { id: 'error-center', label: 'Error & Change Center', icon: Bug, group: 'Operations' },
   { id: 'ratings', label: 'Ratings', icon: Star, group: 'Operations' },
   { id: 'inbox', label: 'Contact Inbox', icon: Inbox, group: 'Content & Growth' },
   { id: 'cms', label: 'Content CMS', icon: FileText, group: 'Content & Growth' },
