@@ -613,46 +613,84 @@ export function createApiRouter(): Router {
     res.status(201).json({ ok: true, id, updatedAt: now });
   });
 
-  admin.patch('/categories/:id', (req: Request, res: Response) => {
-    const id = cleanStr(req.params.id, 60);
-    const name = cleanStr(req.body?.name, 100);
-    const description = cleanStr(req.body?.description, 300);
-    const icon = cleanStr(req.body?.icon, 40) || 'Layers';
-    const accentColor = cleanStr(req.body?.accentColor, 20) || '#6366f1';
-    const sortOrder = Number(req.body?.sortOrder ?? 0);
-    const visible = req.body?.visible !== false;
+  admin.patch('/categories/:id', async (req: Request, res: Response) => {
+    try {
+      const id = cleanStr(req.params.id, 60);
+      const name = cleanStr(req.body?.name, 100);
+      const description = cleanStr(req.body?.description, 300);
+      const icon = cleanStr(req.body?.icon, 40) || 'Layers';
+      const accentColor = cleanStr(req.body?.accentColor, 20) || '#6366f1';
+      const sortOrder = Number(req.body?.sortOrder ?? 0);
+      const visible = req.body?.visible !== false;
+      if (!name) { res.status(400).json({ error: 'Category name is required.' }); return; }
 
-    if (!name) {
-      res.status(400).json({ error: 'Category name is required.' });
-      return;
-    }
+      const snapshot = await getNovaSourceSnapshot(false);
+      const coreSuite = snapshot.suites.find((suite) => suite.id === id);
+      let githubCommit: Awaited<ReturnType<typeof commitToNovaGitHub>> | null = null;
+      if (coreSuite) {
+        const filePath = 'src/data/adminSuiteOverrides.json';
+        const manifest = JSON.parse(await fetchRepoRawFile(filePath)) as {
+          schemaVersion?: number; overrides?: Record<string, Record<string, unknown>>; revisions?: Array<Record<string, unknown>>;
+        };
+        const before = (manifest.overrides || {})[id] || null;
+        const after = { name, description, icon, accentColor, order: Number.isFinite(sortOrder) ? sortOrder : 0, visible };
+        const now = new Date().toISOString();
+        const next = { schemaVersion: 1, overrides: { ...(manifest.overrides || {}), [id]: after },
+          revisions: [...(manifest.revisions || []), { id: crypto.randomUUID(), suiteId: id, actor: req.owner!.email,
+            createdAt: now, before, after, action: 'update' }].slice(-200) };
+        githubCommit = await commitToNovaGitHub({ filePath, content: JSON.stringify(next, null, 2) + '\n',
+          commitMessage: `admin: publish suite settings for ${id}`, actorEmail: req.owner!.email, branchName: 'main' });
+        if (!githubCommit.ok) { res.status(githubCommit.status).json({ error: githubCommit.error, savedLocally: false }); return; }
+      }
 
-    const db = getDb();
-    const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO admin_categories (id, name, description, icon, accent_color, sort_order, is_visible, updated_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         name = excluded.name,
-         description = excluded.description,
-         icon = excluded.icon,
-         accent_color = excluded.accent_color,
-         sort_order = excluded.sort_order,
-         is_visible = excluded.is_visible,
-         updated_by = excluded.updated_by,
-         updated_at = excluded.updated_at`
-    ).run(id, name, description, icon, accentColor, Number.isFinite(sortOrder) ? sortOrder : 0, visible ? 1 : 0, req.owner!.email, now);
+      const db = getDb();
+      const now = new Date().toISOString();
+      db.prepare(`INSERT INTO admin_categories (id, name, description, icon, accent_color, sort_order, is_visible, updated_by, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, icon=excluded.icon,
+        accent_color=excluded.accent_color, sort_order=excluded.sort_order, is_visible=excluded.is_visible,
+        updated_by=excluded.updated_by, updated_at=excluded.updated_at`
+      ).run(id, name, description, icon, accentColor, Number.isFinite(sortOrder) ? sortOrder : 0,
+        visible ? 1 : 0, req.owner!.email, now);
+      recordAuditLog({ actorId: req.owner!.email, action: 'category.update', targetType: 'category', targetId: id,
+        result: 'success', metadata: { sortOrder, visible, published: Boolean(githubCommit?.ok) } });
+      res.json({ ok: true, id, updatedAt: now, githubCommit, publicSync: Boolean(coreSuite) });
+    } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to update category.' }); }
+  });
 
-    recordAuditLog({
-      actorId: req.owner!.email,
-      action: 'category.update',
-      targetType: 'category',
-      targetId: id,
-      result: 'success',
-      metadata: { sortOrder, visible },
-    });
+  admin.get('/categories/:id/revisions', async (req: Request, res: Response) => {
+    try {
+      const id = cleanStr(req.params.id, 60);
+      const manifest = JSON.parse(await fetchRepoRawFile('src/data/adminSuiteOverrides.json')) as { revisions?: Array<Record<string, unknown>> };
+      res.json({ revisions: (manifest.revisions || []).filter((item) => item.suiteId === id).slice().reverse() });
+    } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to load category history.' }); }
+  });
 
-    res.json({ ok: true, id, updatedAt: now });
+  admin.post('/categories/:id/rollback/:revisionId', async (req: Request, res: Response) => {
+    try {
+      const id = cleanStr(req.params.id, 60);
+      const revisionId = cleanStr(req.params.revisionId, 100);
+      const manifest = JSON.parse(await fetchRepoRawFile('src/data/adminSuiteOverrides.json')) as {
+        schemaVersion?: number; overrides?: Record<string, Record<string, unknown>>; revisions?: Array<Record<string, unknown>>;
+      };
+      const revisions = manifest.revisions || [];
+      const target = revisions.find((item) => item.id === revisionId && item.suiteId === id);
+      if (!target) { res.status(404).json({ error: 'Revision not found.' }); return; }
+      const before = (manifest.overrides || {})[id] || null;
+      const restored = target.before && typeof target.before === 'object' ? target.before as Record<string, unknown> : null;
+      const overrides = { ...(manifest.overrides || {}) };
+      if (restored) overrides[id] = restored; else delete overrides[id];
+      const now = new Date().toISOString();
+      const next = { schemaVersion: 1, overrides, revisions: [...revisions, { id: crypto.randomUUID(), suiteId: id,
+        actor: req.owner!.email, createdAt: now, before, after: restored, action: 'rollback', restoredRevisionId: revisionId }].slice(-200) };
+      const githubCommit = await commitToNovaGitHub({ filePath: 'src/data/adminSuiteOverrides.json',
+        content: JSON.stringify(next, null, 2) + '\n', commitMessage: `admin: rollback suite settings for ${id}`,
+        actorEmail: req.owner!.email, branchName: 'main' });
+      if (!githubCommit.ok) { res.status(githubCommit.status).json({ error: githubCommit.error }); return; }
+      recordAuditLog({ actorId: req.owner!.email, action: 'category.rollback', targetType: 'category', targetId: id,
+        result: 'success', metadata: { revisionId, commitSha: githubCommit.commitSha } });
+      res.json({ ok: true, id, githubCommit, updatedAt: now });
+    } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to restore category.' }); }
   });
 
   admin.delete('/categories/:id', async (req: Request, res: Response) => {
