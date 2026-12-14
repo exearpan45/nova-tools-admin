@@ -1537,8 +1537,10 @@ export function createApiRouter(): Router {
       let row: AdminSettingRecord | undefined;
       let historyRow: AdminSettingRecord | undefined;
       if (isSupabaseServerConfigured()) {
-        const rows = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config&select=*');
-        const historyRows = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config_history&select=*');
+        const [rows, historyRows] = await Promise.all([
+          supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config&select=*'),
+          supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config_history&select=*'),
+        ]);
         row = rows[0]; historyRow = historyRows[0];
       } else {
         const db = getDb();
