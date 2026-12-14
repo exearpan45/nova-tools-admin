@@ -13,6 +13,7 @@ export type AdminSection =
   | 'integrations'
   | 'operations'
   | 'notifications'
+  | 'error-center'
   | 'profile';
 
 export interface OwnerProfile {
