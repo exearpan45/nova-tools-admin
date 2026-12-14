@@ -40,6 +40,7 @@ import {
 import {
   checkAllIntegrations,
   commitToNovaGitHub,
+  syncCmsPublicationOnNovaGitHub,
   queryGa4Analytics,
   querySearchConsole,
   sendResendEmail,
@@ -1224,30 +1225,19 @@ export function createApiRouter(): Router {
     }
 
     const now = new Date().toISOString();
-    const payload = JSON.stringify(
-      {
-        id: existing.id,
-        title: existing.title,
-        slug: existing.slug,
-        type: existing.content_type,
-        excerpt: existing.excerpt,
-        body: existing.body,
-        featured: Boolean(existing.featured),
-        author: existing.author,
-        publishedAt: now,
-      },
-      null,
-      2
-    );
+    const entry = {
+      id: existing.id,
+      title: existing.title,
+      slug: existing.slug,
+      type: existing.content_type,
+      excerpt: existing.excerpt,
+      body: existing.body,
+      featured: Boolean(existing.featured),
+      author: existing.author,
+      publishedAt: now,
+    };
 
-    const gh = await commitToNovaGitHub({
-      filePath: `public/cms/${existing.slug}.json`,
-      content: payload,
-      commitMessage: `content(cms): publish ${existing.slug}`,
-      actorEmail: req.owner!.email,
-      branchName: cleanStr(req.body?.branchName, 80) || 'feature/nova-control-center-updates',
-    });
-
+    const gh = await syncCmsPublicationOnNovaGitHub({ entry, actorEmail: req.owner!.email });
     if (!gh.ok) {
       createNotification({
         title: `CMS Publish Failed: ${existing.slug}`,
@@ -1261,11 +1251,7 @@ export function createApiRouter(): Router {
     }
 
     db.prepare('UPDATE admin_content SET status = ?, published_at = ?, updated_at = ?, published_commit_sha = ? WHERE id = ?').run(
-      'published',
-      now,
-      now,
-      gh.commitSha,
-      id
+      'published', now, now, gh.commitSha, id
     );
 
     recordAuditLog({
@@ -1277,10 +1263,18 @@ export function createApiRouter(): Router {
       metadata: { commitSha: gh.commitSha, branch: gh.branch },
     });
 
-    res.json({ ok: true, published: true, commitSha: gh.commitSha, commitUrl: gh.commitUrl, branch: gh.branch });
+    res.json({
+      ok: true,
+      published: true,
+      commitSha: gh.commitSha,
+      commitUrl: gh.commitUrl,
+      branch: gh.branch,
+      deploymentRequired: gh.deploymentRequired,
+      itemCount: gh.itemCount,
+    });
   });
 
-  admin.post('/content/:id/unpublish', (req: Request, res: Response) => {
+  admin.post('/content/:id/unpublish', async (req: Request, res: Response) => {
     const id = cleanStr(req.params.id, 100);
     const db = getDb();
     const existing = db.prepare('SELECT * FROM admin_content WHERE id = ?').get(id) as AdminContentRecord | undefined;
@@ -1288,6 +1282,24 @@ export function createApiRouter(): Router {
       res.status(404).json({ error: 'Content item not found.' });
       return;
     }
+
+    const gh = await syncCmsPublicationOnNovaGitHub({
+      slug: existing.slug,
+      actorEmail: req.owner!.email,
+      remove: true,
+    });
+    if (!gh.ok) {
+      createNotification({
+        title: `CMS Unpublish Failed: ${existing.slug}`,
+        message: gh.error,
+        severity: 'error',
+        relatedType: 'cms',
+        relatedId: id,
+      });
+      res.status(gh.status).json({ error: gh.error, unpublished: false });
+      return;
+    }
+
     const now = new Date().toISOString();
     db.prepare("UPDATE admin_content SET status = 'unpublished', updated_at = ? WHERE id = ?").run(now, id);
     recordAuditLog({
@@ -1296,8 +1308,17 @@ export function createApiRouter(): Router {
       targetType: 'content',
       targetId: existing.slug,
       result: 'success',
+      metadata: { commitSha: gh.commitSha, branch: gh.branch },
     });
-    res.json({ ok: true, status: 'unpublished', updatedAt: now });
+    res.json({
+      ok: true,
+      status: 'unpublished',
+      updatedAt: now,
+      commitSha: gh.commitSha,
+      branch: gh.branch,
+      deploymentRequired: gh.deploymentRequired,
+      itemCount: gh.itemCount,
+    });
   });
 
   admin.post('/content/:id/rollback', (req: Request, res: Response) => {
