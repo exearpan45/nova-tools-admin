@@ -139,7 +139,7 @@ export const ToolsPage: React.FC<{ globalQuery: string }> = ({ globalQuery }) =>
     finally { setHistoryBusy(false); }
   };
 
-  const openEditor = (tool: NovaTool) {
+  const openEditor = (tool: NovaTool) => {
     setEditing(tool);
     setForm({
       name: tool.name,
