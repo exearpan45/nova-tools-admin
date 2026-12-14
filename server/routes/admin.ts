@@ -366,7 +366,7 @@ export function createApiRouter(): Router {
           // until they are committed to the public registry through GitHub.
           ...tool,
           status: (ov?.status as string) || 'active',
-          visible: ov ? Boolean(ov.is_visible) : s.visible !== false,
+          visible: ov ? Boolean(ov.is_visible) : tool.visible !== false,
           featured: ov ? Boolean(ov.featured) : Boolean(tool.featured),
           hasPendingOverride: Boolean(ov?.pending_patch),
           pendingPatch: pending,
