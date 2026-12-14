@@ -1544,6 +1544,27 @@ export function createApiRouter(): Router {
         },
       };
       const now = new Date().toISOString();
+      const publicConfig = {
+        siteName: sanitized.siteName,
+        siteDescription: sanitized.siteDescription,
+        publicUrl: sanitized.publicUrl,
+        logoUrl: sanitized.logoUrl,
+        contactEmail: sanitized.contactEmail,
+        githubRepoUrl: sanitized.githubRepoUrl,
+        announcementBanner: sanitized.announcementBanner,
+        maintenanceMode: sanitized.maintenanceMode,
+        defaultTheme: sanitized.defaultTheme,
+        featureFlags: sanitized.featureFlags,
+        updatedAt: now,
+      };
+      const githubResult = await commitToNovaGitHub({
+        filePath: 'public/site-config.json',
+        content: JSON.stringify(publicConfig, null, 2) + '\\n',
+        commitMessage: 'admin: publish public website configuration',
+        actorEmail: req.owner!.email,
+        branchName: 'main',
+      });
+      if (!githubResult.ok) { res.status(githubResult.status).json({ error: githubResult.error, savedLocally: false }); return; }
       let previous: Record<string, unknown> | null = null;
       let history: Array<Record<string, unknown>> = [];
       if (isSupabaseServerConfigured()) {
@@ -1581,7 +1602,7 @@ export function createApiRouter(): Router {
       }
       recordAuditLog({ actorId: req.owner!.email, action: 'settings.update', targetType: 'site_config', targetId: 'site_config',
         result: 'success', metadata: { maintenanceMode: sanitized.maintenanceMode, revisionId: revision.id } });
-      res.json({ ok: true, settings: sanitized, updatedAt: now, revisions: history });
+      res.json({ ok: true, settings: sanitized, updatedAt: now, revisions: history, githubCommit: githubResult, note: 'Public site configuration committed. Vercel will publish it after the production build.' });
     } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to save settings.' }); }
   });
 
