@@ -1559,7 +1559,7 @@ export function createApiRouter(): Router {
       };
       const githubResult = await commitToNovaGitHub({
         filePath: 'public/site-config.json',
-        content: JSON.stringify(publicConfig, null, 2) + '\\n',
+        content: JSON.stringify(publicConfig, null, 2) + '\n',
         commitMessage: 'admin: publish public website configuration',
         actorEmail: req.owner!.email,
         branchName: 'main',
