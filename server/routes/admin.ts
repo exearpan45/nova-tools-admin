@@ -1665,6 +1665,17 @@ export function createApiRouter(): Router {
       if (!target || !target.before || typeof target.before !== 'object') { res.status(404).json({ error: 'This revision has no restorable previous configuration.' }); return; }
       const restored = target.before as Record<string, unknown>;
       const now = new Date().toISOString();
+      const publicConfig = {
+        siteName: restored.siteName, siteDescription: restored.siteDescription, publicUrl: restored.publicUrl,
+        logoUrl: restored.logoUrl, contactEmail: restored.contactEmail, githubRepoUrl: restored.githubRepoUrl,
+        announcementBanner: restored.announcementBanner, maintenanceMode: restored.maintenanceMode,
+        defaultTheme: restored.defaultTheme, featureFlags: restored.featureFlags, updatedAt: now,
+      };
+      const githubCommit = await commitToNovaGitHub({
+        filePath: 'public/site-config.json', content: JSON.stringify(publicConfig, null, 2) + '\\n',
+        commitMessage: 'admin: rollback public website configuration', actorEmail: req.owner!.email, branchName: 'main',
+      });
+      if (!githubCommit.ok) { res.status(githubCommit.status).json({ error: githubCommit.error }); return; }
       history = [...history, { id: crypto.randomUUID(), actor: req.owner!.email, createdAt: now, before: current, after: restored, action: 'rollback', restoredRevisionId: revisionId }].slice(-100);
       if (isSupabaseServerConfigured()) {
         await supabaseJson('/rest/v1/admin_settings?on_conflict=key', {
@@ -1681,7 +1692,7 @@ export function createApiRouter(): Router {
       }
       recordAuditLog({ actorId: req.owner!.email, action: 'settings.rollback', targetType: 'site_config', targetId: 'site_config',
         result: 'success', metadata: { revisionId } });
-      res.json({ ok: true, settings: restored, updatedAt: now, revisions: history });
+      res.json({ ok: true, settings: restored, updatedAt: now, revisions: history, githubCommit });
     } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to restore settings.' }); }
   });
 
