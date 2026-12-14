@@ -871,6 +871,129 @@ export async function commitToNovaGitHub(params: {
   }
 }
 
+export async function syncCmsPublicationOnNovaGitHub(params: {
+  entry?: {
+    id: string;
+    title: string;
+    slug: string;
+    type: string;
+    excerpt: string;
+    body: string;
+    featured: boolean;
+    author: string;
+    publishedAt: string;
+  };
+  slug?: string;
+  actorEmail: string;
+  remove?: boolean;
+}): Promise<
+  | { ok: true; commitSha: string; commitUrl: string; branch: string; deploymentRequired: boolean; itemCount: number }
+  | { ok: false; status: number; error: string }
+> {
+  const token = process.env.GITHUB_TOKEN?.trim();
+  if (!token) {
+    return { ok: false, status: 503, error: 'GITHUB_TOKEN is not configured on the server. CMS publishing cannot reach the public site.' };
+  }
+
+  const owner = (process.env.NOVA_GITHUB_OWNER || 'exearpan45').trim();
+  const repo = (process.env.NOVA_GITHUB_REPO || 'Nova-Tools').trim();
+  const branch = (process.env.NOVA_CMS_PUBLISH_BRANCH || 'main').trim();
+  const filePath = 'public/cms/index.json';
+  const url = `https://api.github.com/repos/${owner}/${repo}/contents/${filePath}`;
+  const headers = {
+    Accept: 'application/vnd.github.v3+json',
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+    'User-Agent': 'NOVA-Control-Center/2.0',
+  };
+
+  try {
+    const readResp = await fetch(`${url}?ref=${encodeURIComponent(branch)}`, {
+      headers,
+      signal: AbortSignal.timeout(8000),
+    });
+    let existingSha: string | undefined;
+    let items: Array<Record<string, unknown>> = [];
+    if (readResp.ok) {
+      const file = (await readResp.json()) as { content?: string; encoding?: string; sha?: string };
+      if (file.content && file.encoding === 'base64') {
+        const parsed = JSON.parse(Buffer.from(file.content.replace(/\s/g, ''), 'base64').toString('utf8'));
+        if (!Array.isArray(parsed)) throw new Error('The public CMS index is not a JSON array; no changes were made.');
+        items = parsed;
+      }
+      existingSha = file.sha;
+    } else if (readResp.status !== 404) {
+      const detail = (await readResp.json().catch(() => ({}))) as { message?: string };
+      return { ok: false, status: readResp.status === 401 || readResp.status === 403 ? 403 : 502, error: detail.message || `Could not read public CMS index (HTTP ${readResp.status}).` };
+    }
+
+    const targetSlug = params.entry?.slug || params.slug || '';
+    if (!targetSlug) return { ok: false, status: 400, error: 'A CMS slug is required.' };
+    items = items.filter((item) => item.slug !== targetSlug);
+    if (!params.remove && params.entry) items.push(params.entry);
+    items.sort((a, b) => String(b.publishedAt || '').localeCompare(String(a.publishedAt || '')));
+
+    const putResp = await fetch(url, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        message: `content(cms): ${params.remove ? 'unpublish' : 'publish'} ${targetSlug}`,
+        content: Buffer.from(JSON.stringify(items, null, 2), 'utf8').toString('base64'),
+        branch,
+        ...(existingSha ? { sha: existingSha } : {}),
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!putResp.ok) {
+      const detail = (await putResp.json().catch(() => ({}))) as { message?: string };
+      const status = putResp.status === 409 ? 409 : putResp.status === 401 || putResp.status === 403 ? 403 : 502;
+      const error = detail.message || `GitHub could not update the public CMS index (HTTP ${putResp.status}).`;
+      createNotification({
+        title: 'Public CMS Sync Failed',
+        message: error,
+        severity: 'error',
+        relatedType: 'cms',
+        relatedId: targetSlug,
+      });
+      recordAuditLog({
+        actorId: params.actorEmail,
+        action: 'cms.public_sync',
+        targetType: 'content',
+        targetId: targetSlug,
+        result: 'failed',
+        metadata: { status: putResp.status, branch },
+      });
+      return { ok: false, status, error };
+    }
+
+    const result = (await putResp.json()) as { commit?: { sha?: string; html_url?: string } };
+    const commitSha = result.commit?.sha || '';
+    const commitUrl = result.commit?.html_url || '';
+    recordAuditLog({
+      actorId: params.actorEmail,
+      action: params.remove ? 'cms.public_unpublish' : 'cms.public_publish',
+      targetType: 'content',
+      targetId: targetSlug,
+      result: 'success',
+      metadata: { commitSha, branch, itemCount: items.length },
+    });
+    return {
+      ok: true,
+      commitSha,
+      commitUrl,
+      branch,
+      deploymentRequired: branch === 'main',
+      itemCount: items.length,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: err instanceof Error ? err.message : 'Public CMS synchronization failed.',
+    };
+  }
+}
+
 export async function sendResendEmail(params: {
   to: string;
   subject: string;
