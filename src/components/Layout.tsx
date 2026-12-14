@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard,
+  Command,
   Wrench,
   Layers,
   BarChart3,
@@ -44,6 +45,7 @@ interface NavItem {
 
 export const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Overview', icon: LayoutDashboard, group: 'Operations' },
+  { id: 'control-room', label: 'Master Control Room', icon: Command, group: 'Operations' },
   { id: 'tools', label: 'Tool Catalog', icon: Wrench, group: 'Operations' },
   { id: 'categories', label: 'Categories', icon: Layers, group: 'Operations' },
   { id: 'analytics', label: 'Analytics', icon: BarChart3, group: 'Operations' },
