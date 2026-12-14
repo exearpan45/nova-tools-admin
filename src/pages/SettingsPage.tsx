@@ -57,13 +57,13 @@ export const SettingsPage: React.FC = () => {
     setError(null);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ updatedAt: string; revisions?: Array<{ id: string; actor: string; createdAt: string; action?: string }> }>('/api/admin/settings', {
+      const res = await apiRequest<{ updatedAt: string; revisions?: Array<{ id: string; actor: string; createdAt: string; action?: string }>; githubCommit?: { commitSha: string; branch: string } }>('/api/admin/settings', {
         method: 'PUT',
         body: JSON.stringify({ settings }),
       });
       setUpdatedAt(res.updatedAt);
       setRevisions(res.revisions || revisions);
-      setFeedback('Settings saved with a restore point.');
+      setFeedback(res.githubCommit ? `Published to public source (${res.githubCommit.commitSha.slice(0, 7)}). Vercel is rebuilding; a restore point was saved.` : 'Settings saved with a restore point.');
       setConfirmSensitive(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save settings.');
@@ -78,7 +78,7 @@ export const SettingsPage: React.FC = () => {
     try {
       const res = await apiRequest<{ settings: SiteSettings; updatedAt: string; revisions?: Array<{ id: string; actor: string; createdAt: string; action?: string }> }>(`/api/admin/settings/rollback/${encodeURIComponent(revisionId)}`, { method: 'POST' });
       setSettings(res.settings); setUpdatedAt(res.updatedAt); setRevisions(res.revisions || []);
-      setFeedback('Previous configuration restored.');
+      setFeedback('Previous configuration restored and saved to history.');
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not restore settings.'); }
     finally { setRestoring(false); }
   };
