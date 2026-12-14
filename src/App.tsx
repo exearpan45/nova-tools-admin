@@ -5,6 +5,7 @@ import { Layout } from './components/Layout';
 import type { AdminSection, NotificationItem, OwnerProfile } from './types/admin';
 
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const ControlRoomPage = lazy(() => import('./pages/ControlRoomPage').then((m) => ({ default: m.ControlRoomPage })));
 const ToolsPage = lazy(() => import('./pages/ToolsPage').then((m) => ({ default: m.ToolsPage })));
 const CategoriesPage = lazy(() => import('./pages/CategoriesPage').then((m) => ({ default: m.CategoriesPage })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
@@ -173,6 +174,7 @@ export default function App() {
     >
       <Suspense fallback={<PageLoader />}>
         {section === 'dashboard' && <DashboardPage onNavigate={setSection} />}
+        {section === 'control-room' && <ControlRoomPage onNavigate={setSection} />}
         {section === 'tools' && <ToolsPage globalQuery={globalQuery} />}
         {section === 'categories' && <CategoriesPage />}
         {section === 'analytics' && <AnalyticsPage />}
