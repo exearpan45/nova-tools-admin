@@ -90,6 +90,8 @@ export const ControlRoomPage: React.FC<Props> = ({ onNavigate }) => (
           <div className="mt-3 flex flex-wrap gap-3 text-xs font-semibold">
             <a href="https://vercel.com/dashboard" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-indigo-600 hover:underline dark:text-indigo-300">Vercel env vars <ExternalLink className="h-3 w-3" /></a>
             <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-indigo-600 hover:underline dark:text-indigo-300">GitHub tokens <ExternalLink className="h-3 w-3" /></a>
+            <a href="https://supabase.com/dashboard/project/vyisrvviecykgepnvlzn/settings/api" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-indigo-600 hover:underline dark:text-indigo-300">Supabase API settings <ExternalLink className="h-3 w-3" /></a>
+            <a href="https://resend.com/api-keys" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-indigo-600 hover:underline dark:text-indigo-300">Resend API keys <ExternalLink className="h-3 w-3" /></a>
           </div>
           <button type="button" onClick={() => onNavigate('integrations')} className="mt-3 inline-flex items-center gap-2 text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-300">Verify integrations <ArrowUpRight className="h-3.5 w-3.5" /></button>
         </div>
