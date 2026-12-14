@@ -57,6 +57,13 @@ function validSlug(slug: string): boolean {
 }
 
 
+function parseStoredJson<T>(value: unknown, fallback: T): T {
+  if (value == null || value === '') return fallback;
+  if (typeof value !== 'string') return value as T;
+  try { return JSON.parse(value) as T; }
+  catch { return fallback; }
+}
+
 async function supabaseJson<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await supabaseServiceFetch(path, init);
   const raw = await response.text();
@@ -1548,10 +1555,10 @@ export function createApiRouter(): Router {
         historyRow = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config_history'").get() as AdminSettingRecord | undefined;
       }
       res.json({
-        settings: row ? JSON.parse(row.value) : {},
+        settings: row ? parseStoredJson(row.value, {}) : {},
         updatedBy: row?.updated_by || null,
         updatedAt: row?.updated_at || null,
-        revisions: historyRow ? JSON.parse(historyRow.value) : [],
+        revisions: historyRow ? parseStoredJson(historyRow.value, []) : [],
       });
     } catch (err) { res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to load settings.' }); }
   });
@@ -1610,14 +1617,14 @@ export function createApiRouter(): Router {
       if (isSupabaseServerConfigured()) {
         const rows = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config&select=*');
         const hist = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config_history&select=*');
-        previous = rows[0]?.value ? JSON.parse(rows[0].value) : null;
-        history = hist[0]?.value ? JSON.parse(hist[0].value) : [];
+        previous = rows[0]?.value ? parseStoredJson(rows[0].value, null) : null;
+        history = hist[0]?.value ? parseStoredJson(hist[0].value, []) : [];
       } else {
         const db = getDb();
         const old = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config'").get() as AdminSettingRecord | undefined;
         const hist = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config_history'").get() as AdminSettingRecord | undefined;
-        previous = old?.value ? JSON.parse(old.value) : null;
-        history = hist?.value ? JSON.parse(hist.value) : [];
+        previous = old?.value ? parseStoredJson(old.value, null) : null;
+        history = hist?.value ? parseStoredJson(hist.value, []) : [];
       }
       const revision = { id: crypto.randomUUID(), actor: req.owner!.email, createdAt: now, before: previous, after: sanitized, action: 'update' };
       history = [...history, revision].slice(-100);
@@ -1654,14 +1661,14 @@ export function createApiRouter(): Router {
       if (isSupabaseServerConfigured()) {
         const rows = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config&select=*');
         const hist = await supabaseJson<AdminSettingRecord[]>('/rest/v1/admin_settings?key=eq.site_config_history&select=*');
-        current = rows[0]?.value ? JSON.parse(rows[0].value) : null;
-        history = hist[0]?.value ? JSON.parse(hist[0].value) : [];
+        current = rows[0]?.value ? parseStoredJson(rows[0].value, null) : null;
+        history = hist[0]?.value ? parseStoredJson(hist[0].value, []) : [];
       } else {
         const db = getDb();
         const row = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config'").get() as AdminSettingRecord | undefined;
         const hist = db.prepare("SELECT * FROM admin_settings WHERE key = 'site_config_history'").get() as AdminSettingRecord | undefined;
-        current = row?.value ? JSON.parse(row.value) : null;
-        history = hist?.value ? JSON.parse(hist.value) : [];
+        current = row?.value ? parseStoredJson(row.value, null) : null;
+        history = hist?.value ? parseStoredJson(hist.value, []) : [];
       }
       const target = history.find((item) => item.id === revisionId);
       if (!target || !target.before || typeof target.before !== 'object') { res.status(404).json({ error: 'This revision has no restorable previous configuration.' }); return; }
