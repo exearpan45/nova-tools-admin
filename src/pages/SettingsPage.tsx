@@ -23,6 +23,8 @@ interface SiteSettings {
 export const SettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<SiteSettings | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [revisions, setRevisions] = useState<Array<{ id: string; actor: string; createdAt: string; action?: string }>>([]);
+  const [restoring, setRestoring] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [confirmSensitive, setConfirmSensitive] = useState(false);
@@ -32,9 +34,10 @@ export const SettingsPage: React.FC = () => {
   useEffect(() => {
     (async () => {
       try {
-        const res = await apiRequest<{ settings: SiteSettings; updatedAt: string | null }>('/api/admin/settings');
+        const res = await apiRequest<{ settings: SiteSettings; updatedAt: string | null; revisions?: Array<{ id: string; actor: string; createdAt: string; action?: string }> }>('/api/admin/settings');
         setSettings(res.settings);
         setUpdatedAt(res.updatedAt);
+        setRevisions(res.revisions || []);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load settings.');
       } finally {
@@ -54,18 +57,30 @@ export const SettingsPage: React.FC = () => {
     setError(null);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ updatedAt: string }>('/api/admin/settings', {
+      const res = await apiRequest<{ updatedAt: string; revisions?: Array<{ id: string; actor: string; createdAt: string; action?: string }> }>('/api/admin/settings', {
         method: 'PUT',
         body: JSON.stringify({ settings }),
       });
       setUpdatedAt(res.updatedAt);
-      setFeedback('Settings persisted.');
+      setRevisions(res.revisions || revisions);
+      setFeedback('Settings saved with a restore point.');
       setConfirmSensitive(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save settings.');
     } finally {
       setSaving(false);
     }
+  };
+
+  const restoreRevision = async (revisionId: string) => {
+    if (!window.confirm('Restore the configuration from before this saved revision? The current settings will be preserved in history.')) return;
+    setRestoring(true); setError(null); setFeedback(null);
+    try {
+      const res = await apiRequest<{ settings: SiteSettings; updatedAt: string; revisions?: Array<{ id: string; actor: string; createdAt: string; action?: string }> }>(`/api/admin/settings/rollback/${encodeURIComponent(revisionId)}`, { method: 'POST' });
+      setSettings(res.settings); setUpdatedAt(res.updatedAt); setRevisions(res.revisions || []);
+      setFeedback('Previous configuration restored.');
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not restore settings.'); }
+    finally { setRestoring(false); }
   };
 
   if (loading || !settings) {
@@ -228,6 +243,19 @@ export const SettingsPage: React.FC = () => {
           </button>
         </div>
       </form>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1322]">
+        <div className="flex items-center justify-between gap-3">
+          <div><h2 className="text-sm font-semibold">Configuration history</h2><p className="mt-1 text-xs text-slate-500">Every save creates a restore point. Restoring preserves the current version.</p></div>
+          <span className="text-xs tabular-nums text-slate-500">{revisions.length} versions</span>
+        </div>
+        {revisions.length === 0 ? <p className="mt-4 text-xs text-slate-500">No saved revisions yet.</p> : <div className="mt-4 space-y-2">
+          {[...revisions].reverse().slice(0, 12).map((revision) => <div key={revision.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <div><div className="text-xs font-medium">{revision.action === 'rollback' ? 'Rollback event' : 'Saved configuration'}</div><div className="mt-1 text-[11px] text-slate-500">{new Date(revision.createdAt).toLocaleString()} · {revision.actor}</div></div>
+            <button type="button" disabled={restoring} onClick={() => void restoreRevision(revision.id)} className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50 dark:border-amber-800 dark:text-amber-300">Restore previous</button>
+          </div>)}
+        </div>}
+      </section>
     </div>
   );
 };
