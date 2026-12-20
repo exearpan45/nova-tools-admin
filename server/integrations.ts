@@ -711,44 +711,47 @@ export async function querySearchConsole(startDate: string, endDate: string) {
     const token = await getGoogleAccessToken(['https://www.googleapis.com/auth/webmasters.readonly']);
     const apiUrl = `https://searchconsole.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-    const [queriesResp, pagesResp] = await Promise.all([
-      fetch(apiUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ startDate, endDate, dimensions: ['query'], rowLimit: 20 }),
-      }),
-      fetch(apiUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ startDate, endDate, dimensions: ['page'], rowLimit: 20 }),
-      }),
+    const run = (dimensions: string[] = [], rowLimit = 100) => fetch(apiUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ startDate, endDate, ...(dimensions.length ? { dimensions } : {}), rowLimit }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const [totalsResp, dailyResp, queriesResp, pagesResp, devicesResp, countriesResp] = await Promise.all([
+      run([], 1), run(['date'], 90), run(['query'], 50), run(['page'], 50), run(['device'], 10), run(['country'], 20),
     ]);
-    if (!queriesResp.ok) {
-      return { configured: true, optional: true, siteUrl, error: `Search Console API returned HTTP ${queriesResp.status}` };
+    const failed = [totalsResp, dailyResp, queriesResp, pagesResp, devicesResp, countriesResp].find((response) => !response.ok);
+    if (failed) {
+      return { configured: true, optional: true, siteUrl, error: `Search Console API returned HTTP ${failed.status}` };
     }
-    const qJson = (await queriesResp.json()) as {
-      rows?: Array<{ keys: string[]; clicks: number; impressions: number; ctr: number; position: number }>;
-    };
-    const pJson = (await pagesResp.json()) as {
-      rows?: Array<{ keys: string[]; clicks: number; impressions: number; ctr: number; position: number }>;
-    };
+    type Row = { keys: string[]; clicks: number; impressions: number; ctr: number; position: number };
+    const [totalsJson, dailyJson, qJson, pJson, dJson, countryJson] = await Promise.all([
+      totalsResp.json(), dailyResp.json(), queriesResp.json(), pagesResp.json(), devicesResp.json(), countriesResp.json(),
+    ]) as Array<{ rows?: Row[] }>;
+    const totals = totalsJson.rows?.[0];
     return {
       configured: true,
       optional: true,
       siteUrl,
+      range: { startDate, endDate },
+      totals: {
+        clicks: totals?.clicks || 0, impressions: totals?.impressions || 0,
+        ctr: totals?.ctr || 0, position: totals?.position || 0,
+      },
+      dailySeries: (dailyJson.rows || []).map((r) => ({
+        date: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position,
+      })),
       queries: (qJson.rows || []).map((r) => ({
-        query: r.keys[0],
-        clicks: r.clicks,
-        impressions: r.impressions,
-        ctr: r.ctr,
-        position: r.position,
+        query: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position,
       })),
       pages: (pJson.rows || []).map((r) => ({
-        page: r.keys[0],
-        clicks: r.clicks,
-        impressions: r.impressions,
-        ctr: r.ctr,
-        position: r.position,
+        page: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position,
+      })),
+      devices: (dJson.rows || []).map((r) => ({
+        device: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position,
+      })),
+      countries: (countryJson.rows || []).map((r) => ({
+        country: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position,
       })),
       error: null,
     };
