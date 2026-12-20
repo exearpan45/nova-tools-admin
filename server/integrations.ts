@@ -295,10 +295,10 @@ export async function checkAllIntegrations(): Promise<IntegrationState[]> {
   saveIntegrationRecord(ga4State);
   results.push(ga4State);
 
-  // 5. Google Search Console (STRICTLY OPTIONAL)
+  // 5. Google Search Console (STRICTLY OPTIONAL; Google OAuth or service account)
   const gscAccount = parseGoogleServiceAccount();
   const gscState: IntegrationState =
-    gscAccount.configured && gscAccount.valid
+    (oauthStatus.connected || (gscAccount.configured && gscAccount.valid))
       ? await verifyGoogleIntegration('gsc', 'Google Search Console', [
           'https://www.googleapis.com/auth/webmasters.readonly',
         ])
@@ -310,14 +310,17 @@ export async function checkAllIntegrations(): Promise<IntegrationState[]> {
           lastCheckedAt: now,
           lastSuccessAt: null,
           lastSyncAt: null,
-          lastError:
-            gscAccount.configured && !gscAccount.valid
-              ? gscAccount.error
-              : 'Google Search Console not configured',
-          availableOperations: ['Live sitemap.xml, robots.txt & canonical audit'],
-          missingPermissions: ['GOOGLE_SERVICE_ACCOUNT_JSON (optional)'],
+          lastError: oauthStatus.configured
+            ? 'Reconnect Google Analytics to grant the additional Search Console read-only permission.'
+            : (gscAccount.error || 'Google OAuth or service-account credentials are not configured.'),
+          availableOperations: ['Search clicks & impressions', 'Top queries & pages', 'CTR & average position'],
+          missingPermissions: oauthStatus.configured
+            ? ['Reconnect Google OAuth and approve webmasters.readonly; ensure the Google account has access to the Search Console property.']
+            : ['Google OAuth connection or GOOGLE_SERVICE_ACCOUNT_JSON'],
           setupInstructions: [
-            'Optional: Set GOOGLE_SERVICE_ACCOUNT_JSON to import Search Console clicks and impressions.',
+            'Use Connect Google Analytics in Integration Center and approve Search Console read-only access.',
+            'Ensure the connected Google account is an owner or verified user of the GSC property.',
+            'Set GSC_SITE_URL to the exact Search Console property URL when needed.',
           ],
         };
   saveIntegrationRecord(gscState);
@@ -449,10 +452,11 @@ async function getGoogleAccessToken(scopes: string[]): Promise<string> {
     if (!tokenJson.access_token) throw new Error('Google service-account response did not include an access token.');
     return tokenJson.access_token;
   }
-  if (scopes.includes('https://www.googleapis.com/auth/analytics.readonly')) {
-    return getGoogleOAuthAccessToken();
+  if (isGoogleOAuthConfigured()) {
+    const oauthStatus = await getGoogleOAuthConnectionStatus();
+    if (oauthStatus.connected) return getGoogleOAuthAccessToken();
   }
-  throw new Error('Search Console still requires GOOGLE_SERVICE_ACCOUNT_JSON; GA4 OAuth does not grant Search Console access.');
+  throw new Error('Google OAuth is not connected. Use Connect Google Analytics to grant Analytics and Search Console read-only access.');
 }
 async function verifyGoogleIntegration(
   provider: 'ga4' | 'gsc',
@@ -691,12 +695,15 @@ export async function queryGa4Analytics(startDate: string, endDate: string) {
 
 export async function querySearchConsole(startDate: string, endDate: string) {
   const account = parseGoogleServiceAccount();
-  if (!account.configured || !account.valid) {
+  const oauthStatus = await getGoogleOAuthConnectionStatus();
+  if (!oauthStatus.connected && (!account.configured || !account.valid)) {
     return {
       configured: false,
       optional: true,
       siteUrl: process.env.GSC_SITE_URL || 'https://nova-tools-dun.vercel.app/',
-      error: account.error || 'Google Search Console not configured',
+      error: oauthStatus.configured
+        ? 'Reconnect Google Analytics and approve Search Console read-only access.'
+        : (account.error || 'Google Search Console OAuth is not connected.'),
     };
   }
   const siteUrl = (process.env.GSC_SITE_URL || 'https://nova-tools-dun.vercel.app/').trim();
