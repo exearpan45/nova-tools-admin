@@ -3,6 +3,7 @@ import express from 'express';
 import { createApiRouter } from './routes/admin.ts';
 import { getDb } from './db.ts';
 import { createOperationsRouter } from './routes/operations.ts';
+import { createDeploymentRouter } from './routes/deployments.ts';
 
 export function createApp() {
   getDb();
@@ -23,6 +24,7 @@ export function createApp() {
 
   app.use('/api', createApiRouter());
   app.use('/api', createOperationsRouter());
+  app.use('/api/admin/deployments', createDeploymentRouter());
 
   // Unmatched API routes must always return JSON 404
   app.use('/api', (_req, res) => {
