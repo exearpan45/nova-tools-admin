@@ -96,31 +96,25 @@ export function parseGoogleServiceAccount(): GoogleServiceAccountCheck {
 export function getGa4Config(): Ga4ConfigState {
   const propertyId = process.env.GA4_PROPERTY_ID?.trim() || null;
   const serviceAccount = parseGoogleServiceAccount();
+  const serviceAccountReady = serviceAccount.configured && serviceAccount.valid;
+  const oauthReady = Boolean(
+    process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() &&
+    process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim() &&
+    /^[a-f0-9]{64}$/i.test(process.env.GOOGLE_OAUTH_TOKEN_ENCRYPTION_KEY?.trim() || '') &&
+    process.env.SUPABASE_URL?.trim() &&
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+  );
 
-  if (!propertyId || !serviceAccount.configured) {
+  if (!propertyId || (!serviceAccountReady && !oauthReady)) {
     return {
       enabled: false,
       propertyId,
       serviceAccount,
-      message: 'Google Analytics not configured',
+      message: !propertyId ? 'GA4_PROPERTY_ID is missing' : 'Google Analytics OAuth or service-account credentials are not configured',
     };
   }
 
-  if (!serviceAccount.valid) {
-    return {
-      enabled: false,
-      propertyId,
-      serviceAccount,
-      message: serviceAccount.error || 'Google Analytics not configured',
-    };
-  }
-
-  return {
-    enabled: true,
-    propertyId,
-    serviceAccount,
-    message: null,
-  };
+  return { enabled: true, propertyId, serviceAccount, message: null };
 }
 
 /**
@@ -218,6 +212,38 @@ export function getEnvironmentManifest(): EnvVarDescriptor[] {
       scope: 'server',
       feature: 'Google Analytics 4 & Search Console authentication (optional)',
       configured: ga4.serviceAccount.configured && ga4.serviceAccount.valid,
+    },
+    {
+      name: 'GOOGLE_OAUTH_CLIENT_ID',
+      requiredAtStartup: false,
+      optional: true,
+      scope: 'server',
+      feature: 'Google Analytics OAuth web client ID',
+      configured: Boolean(process.env.GOOGLE_OAUTH_CLIENT_ID?.trim()),
+    },
+    {
+      name: 'GOOGLE_OAUTH_CLIENT_SECRET',
+      requiredAtStartup: false,
+      optional: true,
+      scope: 'server',
+      feature: 'Google Analytics OAuth web client secret',
+      configured: Boolean(process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim()),
+    },
+    {
+      name: 'GOOGLE_OAUTH_TOKEN_ENCRYPTION_KEY',
+      requiredAtStartup: false,
+      optional: true,
+      scope: 'server',
+      feature: 'AES-256-GCM encryption key for Google refresh tokens',
+      configured: /^[a-f0-9]{64}$/i.test(process.env.GOOGLE_OAUTH_TOKEN_ENCRYPTION_KEY?.trim() || ''),
+    },
+    {
+      name: 'GOOGLE_OAUTH_REDIRECT_URI',
+      requiredAtStartup: false,
+      optional: true,
+      scope: 'server',
+      feature: 'Google OAuth callback URL (defaults to NOVA Admin production callback)',
+      configured: Boolean(process.env.GOOGLE_OAUTH_REDIRECT_URI?.trim()),
     },
     {
       name: 'VERCEL_TOKEN',
