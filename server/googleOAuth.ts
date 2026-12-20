@@ -6,7 +6,7 @@ import { isSupabaseServerConfigured, supabaseServiceFetch } from './db.ts';
 
 const KEY = 'ga4_oauth_credentials';
 const COOKIE = 'nova_google_oauth_state';
-const SCOPE = 'https://www.googleapis.com/auth/analytics.readonly';
+const SCOPE = 'https://www.googleapis.com/auth/analytics.readonly https://www.googleapis.com/auth/webmasters.readonly';
 const CALLBACK = 'https://nova-tools-admin.vercel.app/api/google/oauth/callback';
 type Credential = { version: 1; iv: string; tag: string; ciphertext: string; connectedAt: string; connectedBy: string };
 let accessCache: { token: string; expiresAt: number } | null = null;
