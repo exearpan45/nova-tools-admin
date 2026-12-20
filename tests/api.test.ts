@@ -14,7 +14,7 @@ test.before(async () => {
   delete process.env.SUPABASE_URL;
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   delete process.env.ADMIN_PASSCODE;
-  delete process.env.GITHUB_TOKEN;
+  delete process.env.GITHUB_TOKEN;\n  delete process.env.VERCEL_TOKEN;\n  delete process.env.VERCEL_PROJECT_ID;
   delete process.env.RESEND_API_KEY;
   process.env.GA4_PROPERTY_ID = '';
   process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '';
@@ -37,7 +37,7 @@ test.after(async () => {
 });
 
 test('unauthenticated requests to /api/admin/* are rejected with 401', async () => {
-  const endpoints = ['/api/admin/dashboard', '/api/admin/tools', '/api/admin/settings', '/api/admin/inbox', '/api/admin/ops/overview', '/api/admin/ops/board', '/api/admin/ops/customers', '/api/admin/ops/backup'];
+  const endpoints = ['/api/admin/dashboard', '/api/admin/tools', '/api/admin/settings', '/api/admin/inbox', '/api/admin/ops/overview', '/api/admin/ops/board', '/api/admin/ops/customers', '/api/admin/ops/backup', '/api/admin/deployments'];
   for (const ep of endpoints) {
     const resp = await fetch(`${baseUrl}${ep}`);
     assert.equal(resp.status, 401, `${ep} should require auth`);
