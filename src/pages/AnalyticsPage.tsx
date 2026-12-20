@@ -20,12 +20,24 @@ function EmptyTable({ message }: { message: string }) {
   return <div className="py-8 text-center text-xs text-slate-500">{message}</div>;
 }
 
+function downloadCsv(filename: string, rows: Array<Record<string, string | number>>) {
+  if (!rows.length) return;
+  const headers = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+  const quote = (value: unknown) => '"' + String(value ?? '').replace(/"/g, '""') + '"';
+  const csv = [headers.map(quote).join(','), ...rows.map((row) => headers.map((header) => quote(row[header])).join(','))].join('\\r\\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+}
+
 export const AnalyticsPage: React.FC = () => {
   const [range, setRange] = useState<Range>('30d');
   const [data, setData] = useState<AnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [tableSearch, setTableSearch] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -46,6 +58,20 @@ export const AnalyticsPage: React.FC = () => {
 
   const connected = Boolean(data?.configured && !data.error && data.totals);
   const totals = data?.totals;
+  const filteredPages = (data?.topPages || []).filter((item) => item.path.toLowerCase().includes(tableSearch.trim().toLowerCase()));
+  const filteredEvents = (data?.events || []).filter((item) => item.name.toLowerCase().includes(tableSearch.trim().toLowerCase()));
+  const exportReport = () => {
+    if (!data) return;
+    const rows: Array<Record<string, string | number>> = [];
+    (data.dailySeries || []).forEach((item) => rows.push({ report: 'daily', date: item.date, activeUsers: item.activeUsers, pageViews: item.pageViews, sessions: item.sessions }));
+    (data.topPages || []).forEach((item) => rows.push({ report: 'top_pages', path: item.path, pageViews: item.pageViews, activeUsers: item.activeUsers }));
+    (data.landingPages || []).forEach((item) => rows.push({ report: 'landing_pages', path: item.path, sessions: item.sessions, activeUsers: item.activeUsers, bounceRate: item.bounceRate }));
+    (data.devices || []).forEach((item) => rows.push({ report: 'devices', category: item.category, sessions: item.sessions }));
+    (data.sources || []).forEach((item) => rows.push({ report: 'channels', channel: item.channel, sessions: item.sessions }));
+    (data.countries || []).forEach((item) => rows.push({ report: 'countries', country: item.country, sessions: item.sessions, users: item.users }));
+    (data.events || []).forEach((item) => rows.push({ report: 'events', event: item.name, count: item.count, users: item.users }));
+    downloadCsv('nova-ga4-' + range + '-report.csv', rows);
+  };
   const metrics = [
     { label: 'Total users', value: fmt(totals?.totalUsers || 0), icon: Users, note: 'Users in selected period' },
     { label: 'Active users', value: fmt(totals?.activeUsers || 0), icon: Activity, note: 'Active users in selected period' },
@@ -80,6 +106,7 @@ export const AnalyticsPage: React.FC = () => {
               </button>
             ))}
           </div>
+          {connected && <button type="button" onClick={exportReport} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium hover:bg-slate-50 dark:border-slate-800 dark:bg-[#0D1322] dark:hover:bg-slate-800">Export CSV</button>}
           <button type="button" onClick={() => void load()} disabled={loading}
             className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium hover:bg-slate-50 disabled:opacity-60 dark:border-slate-800 dark:bg-[#0D1322] dark:hover:bg-slate-800">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
@@ -126,7 +153,7 @@ export const AnalyticsPage: React.FC = () => {
           <section className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <article className={panel}>
               <div className="mb-3 flex items-center justify-between"><div><h2 className="text-sm font-semibold">Top pages</h2><p className="mt-1 text-[11px] text-slate-500">Most viewed website routes</p></div><Layers3 className="h-4 w-4 text-indigo-400" /></div>
-              <div className="overflow-x-auto"><table className="w-full min-w-[420px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2">Page path</th><th className="pb-2 text-right">Views</th><th className="pb-2 text-right">Users</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{(data.topPages || []).map((item) => <tr key={item.path}><td className="max-w-[260px] truncate py-2.5 pr-3 font-mono" title={item.path}>{item.path}</td><td className="py-2.5 text-right font-mono tabular-nums">{fmt(item.pageViews)}</td><td className="py-2.5 text-right font-mono tabular-nums">{fmt(item.activeUsers)}</td></tr>)}</tbody></table>{!data.topPages?.length && <EmptyTable message="No page data available." />}</div>
+              <div className="overflow-x-auto"><table className="w-full min-w-[420px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2">Page path</th><th className="pb-2 text-right">Views</th><th className="pb-2 text-right">Users</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{filteredPages.map((item) => <tr key={item.path}><td className="max-w-[260px] truncate py-2.5 pr-3 font-mono" title={item.path}>{item.path}</td><td className="py-2.5 text-right font-mono tabular-nums">{fmt(item.pageViews)}</td><td className="py-2.5 text-right font-mono tabular-nums">{fmt(item.activeUsers)}</td></tr>)}</tbody></table>{!data.topPages?.length && <EmptyTable message="No page data available." />}</div>
             </article>
             <article className={panel}>
               <div className="mb-3"><h2 className="text-sm font-semibold">Landing pages</h2><p className="mt-1 text-[11px] text-slate-500">Where sessions begin · tracking parameters excluded</p></div>
@@ -142,7 +169,7 @@ export const AnalyticsPage: React.FC = () => {
 
           <section className={panel}>
             <div className="mb-3"><h2 className="text-sm font-semibold">Event activity</h2><p className="mt-1 text-[11px] text-slate-500">Events recorded by your GA4 property during the selected period</p></div>
-            <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2">Event name</th><th className="pb-2 text-right">Event count</th><th className="pb-2 text-right">Users</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{(data.events || []).map((item) => <tr key={item.name}><td className="py-2.5 font-mono">{item.name}</td><td className="py-2.5 text-right font-mono tabular-nums">{fmt(item.count)}</td><td className="py-2.5 text-right font-mono tabular-nums">{fmt(item.users)}</td></tr>)}</tbody></table>{!data.events?.length && <EmptyTable message="No events were returned for this period." />}</div>
+            <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2">Event name</th><th className="pb-2 text-right">Event count</th><th className="pb-2 text-right">Users</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{filteredEvents.map((item) => <tr key={item.name}><td className="py-2.5 font-mono">{item.name}</td><td className="py-2.5 text-right font-mono tabular-nums">{fmt(item.count)}</td><td className="py-2.5 text-right font-mono tabular-nums">{fmt(item.users)}</td></tr>)}</tbody></table>{!data.events?.length && <EmptyTable message="No events were returned for this period." />}</div>
           </section>
 
           {data.reportingNote && <p className="text-[11px] leading-relaxed text-slate-400">{data.reportingNote}</p>}
