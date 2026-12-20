@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, AlertTriangle, RefreshCw, Search, MousePointerClick, Eye, TrendingUp, Target } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, CheckCircle2, RefreshCw, Search, MousePointerClick, Eye, TrendingUp, Target, Globe2, Smartphone, FileSearch, Download, ShieldCheck, ExternalLink } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { TrendLineChart, HorizontalBarChart } from '../components/Charts';
 
@@ -25,73 +25,106 @@ interface SeoResponse {
 }
 const ranges = ['7d', '30d', '90d'] as const;
 type Range = typeof ranges[number];
-const panel = 'rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0D1322] p-5';
-const number = (n: number) => n.toLocaleString();
-const pct = (n: number) => `${(n * 100).toFixed(2)}%`;
+const panel = 'min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800/90 dark:bg-[#0D1322]';
+const number = (n: number) => Number(n || 0).toLocaleString();
+const pct = (n: number) => `${(Number(n || 0) * 100).toFixed(2)}%`;
+
+function exportCsv(filename: string, rows: Array<Record<string, string | number | boolean>>) {
+  if (!rows.length) return;
+  const headers = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+  const cell = (value: unknown) => '"' + String(value ?? '').replace(/"/g, '""') + '"';
+  const csv = [headers.map(cell).join(','), ...rows.map((row) => headers.map((key) => cell(row[key])).join(','))].join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+  const anchor = document.createElement('a');
+  anchor.href = url; anchor.download = filename; document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+}
 
 export const SeoPage: React.FC = () => {
   const [data, setData] = useState<SeoResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('');
   const [range, setRange] = useState<Range>('30d');
+  const [activeTable, setActiveTable] = useState<'queries' | 'pages'>('queries');
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true); setError(null);
-    try { setData(await apiRequest<SeoResponse>(`/api/admin/seo?range=${range}`)); }
-    catch (err) { setError(err instanceof Error ? err.message : 'Failed to load SEO diagnostics.'); }
-    finally { setLoading(false); }
-  };
-  useEffect(() => { void load(); }, [range]);
+    try {
+      const result = await apiRequest<SeoResponse>(`/api/admin/seo?range=${range}`);
+      setData(result);
+      if (result.searchConsole?.error) setError(result.searchConsole.error);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load SEO diagnostics.');
+    } finally { setLoading(false); }
+  }, [range]);
+  useEffect(() => { void load(); }, [load]);
 
-  const filteredPages = (data?.pageReports || []).filter((p) =>
-    !query.trim() || p.slug.toLowerCase().includes(query.toLowerCase()) || p.seoTitle.toLowerCase().includes(query.toLowerCase())
-  );
   const gsc = data?.searchConsole;
   const totals = gsc?.totals;
-  const metricCards = [
-    { label: 'Organic clicks', value: number(totals?.clicks || 0), icon: MousePointerClick },
-    { label: 'Search impressions', value: number(totals?.impressions || 0), icon: Eye },
-    { label: 'Average CTR', value: totals ? pct(totals.ctr) : '—', icon: TrendingUp },
-    { label: 'Average position', value: totals ? totals.position.toFixed(1) : '—', icon: Target },
+  const searchReady = Boolean(gsc?.configured && !gsc.error && totals);
+  const filteredQueries = useMemo(() => (gsc?.queries || []).filter((item) => item.query.toLowerCase().includes(filter.trim().toLowerCase())), [gsc?.queries, filter]);
+  const filteredSearchPages = useMemo(() => (gsc?.pages || []).filter((item) => item.page.toLowerCase().includes(filter.trim().toLowerCase())), [gsc?.pages, filter]);
+  const filteredSeoPages = useMemo(() => (data?.pageReports || []).filter((item) => [item.slug, item.name, item.seoTitle, item.seoDescription].some((value) => value.toLowerCase().includes(filter.trim().toLowerCase()))), [data?.pageReports, filter]);
+
+  const metrics = [
+    { label: 'Organic clicks', value: number(totals?.clicks || 0), icon: MousePointerClick, hint: 'Visits from Google Search' },
+    { label: 'Impressions', value: number(totals?.impressions || 0), icon: Eye, hint: 'Search result appearances' },
+    { label: 'Average CTR', value: totals ? pct(totals.ctr) : '—', icon: TrendingUp, hint: 'Clicks divided by impressions' },
+    { label: 'Average position', value: totals?.position ? totals.position.toFixed(1) : '—', icon: Target, hint: 'Average search position' },
   ];
+  const technicalChecks = [
+    { label: 'Canonical tag detected', ok: Boolean(data?.canonicalTagDetected), detail: 'Homepage HTML' },
+    { label: 'Open Graph metadata', ok: Boolean(data?.openGraphDetected), detail: 'Social sharing metadata' },
+    { label: 'Structured data', ok: Boolean(data?.structuredDataDetected), detail: 'JSON-LD detected in homepage HTML' },
+    { label: 'robots.txt available', ok: Boolean(data?.robotsTxt?.trim()), detail: 'Robots directives returned' },
+  ];
+  const exportAll = () => {
+    if (!data) return;
+    const rows: Array<Record<string, string | number | boolean>> = [];
+    (gsc?.queries || []).forEach((item) => rows.push({ section: 'search_query', query: item.query, clicks: item.clicks, impressions: item.impressions, ctr: item.ctr, position: item.position }));
+    (gsc?.pages || []).forEach((item) => rows.push({ section: 'search_page', page: item.page, clicks: item.clicks, impressions: item.impressions, ctr: item.ctr, position: item.position }));
+    (gsc?.devices || []).forEach((item) => rows.push({ section: 'device', device: item.device, clicks: item.clicks, impressions: item.impressions, ctr: item.ctr, position: item.position }));
+    (gsc?.countries || []).forEach((item) => rows.push({ section: 'country', country: item.country, clicks: item.clicks, impressions: item.impressions, ctr: item.ctr, position: item.position }));
+    (data.pageReports || []).forEach((item) => rows.push({ section: 'technical_seo', slug: item.slug, title: item.seoTitle, titleLength: item.titleLength, descriptionLength: item.descriptionLength, inSitemap: item.inSitemap, hasFaqs: item.hasFaqs }));
+    exportCsv(`nova-search-console-${range}.csv`, rows);
+  };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div><h1 className="text-xl font-semibold tracking-tight">SEO & Search Console</h1><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Organic search performance, query intelligence, page rankings and technical SEO checks.</p></div>
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-[#0D1322]">
-            {ranges.map((r) => <button key={r} type="button" onClick={() => setRange(r)} aria-pressed={range === r} className={`rounded-md px-3 py-1.5 text-xs font-medium ${range === r ? 'bg-white text-slate-900 shadow-sm dark:bg-indigo-600 dark:text-white' : 'text-slate-500'}`}>{r.toUpperCase()}</button>)}
-          </div>
-          <button type="button" onClick={() => void load()} disabled={loading} className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs inline-flex items-center gap-1.5"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}/> Refresh</button>
+    <div className="mx-auto w-full max-w-[1600px] space-y-5 sm:space-y-6">
+      <header className="flex min-w-0 flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+        <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h1 className="text-xl font-semibold tracking-tight">SEO & Search Console</h1><span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${searchReady ? 'bg-emerald-500/10 text-emerald-500' : 'bg-amber-500/10 text-amber-500'}`}>{searchReady ? 'SEARCH CONSOLE CONNECTED' : 'SEARCH DATA UNAVAILABLE'}</span></div><p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500 dark:text-slate-400">Google organic search performance, keyword visibility, page discovery and technical SEO diagnostics for NOVA Tools.</p><p className="mt-1 break-all text-[11px] text-slate-400">Property: {gsc?.siteUrl || data?.publicUrl || 'Not detected'}</p></div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-[#0D1322]">{ranges.map((item) => <button key={item} type="button" onClick={() => setRange(item)} aria-pressed={range === item} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${range === item ? 'bg-white text-slate-900 shadow-sm dark:bg-indigo-600 dark:text-white' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'}`}>{item.toUpperCase()}</button>)}</div>
+          {data && <button type="button" onClick={exportAll} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium dark:border-slate-800 dark:bg-[#0D1322]"><Download className="h-3.5 w-3.5"/> Export CSV</button>}
+          <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium disabled:opacity-60 dark:border-slate-800 dark:bg-[#0D1322]"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}/> Refresh</button>
         </div>
-      </div>
-      {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{error}</div>}
+      </header>
 
+      {error && <div role="alert" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-200"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0"/><div className="min-w-0"><p className="font-semibold">Search reporting notice</p><p className="mt-1 break-words leading-relaxed">{error}</p><p className="mt-1 text-[10px] opacity-75">Check OAuth Search Console scope, property access and the exact GSC_SITE_URL in server settings. Never share tokens or client secrets.</p></div></div>}
+      {!data && loading && <div className={panel}><div className="h-4 w-44 animate-pulse rounded bg-slate-200 dark:bg-slate-800"/><div className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-4">{[1,2,3,4].map((n)=><div key={n} className="h-24 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-800/60"/>)}</div></div>}
       {data && <>
         <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">Google Search Console performance</h2><p className="mt-1 text-xs text-slate-500">{gsc?.siteUrl} · Last {range} · Google processing delays may apply</p></div><span className={`rounded-full px-2.5 py-1 text-[10px] ${gsc?.configured && !gsc.error ? 'bg-emerald-500/10 text-emerald-500' : 'bg-amber-500/10 text-amber-500'}`}>{gsc?.configured && !gsc.error ? 'Live API data' : 'Data unavailable'}</span></div>
-          {!gsc?.configured || gsc.error ? <div className={panel}><div className="flex items-center gap-2 text-sm font-semibold"><AlertTriangle className="h-4 w-4 text-amber-500"/>Search Console report unavailable</div><p className="mt-2 text-xs text-slate-500">{gsc?.error || 'Connect Google OAuth and grant Search Console read-only access.'}</p></div> : <>
-            <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{metricCards.map(({label,value,icon:Icon}) => <div key={label} className={panel}><div className="flex items-center justify-between text-xs text-slate-500"><span>{label}</span><Icon className="h-4 w-4"/></div><div className="mt-3 font-mono text-2xl font-semibold tabular-nums">{value}</div></div>)}</div>
-            <div className={panel}><h3 className="mb-4 text-sm font-semibold">Daily clicks & impressions</h3><TrendLineChart data={(gsc.dailySeries || []).map((d) => ({label:d.date,primary:d.clicks,secondary:d.impressions}))} primaryLabel="Clicks" secondaryLabel="Impressions"/></div>
+          <div className="flex flex-wrap items-end justify-between gap-2"><div><h2 className="text-sm font-semibold">Search performance</h2><p className="mt-1 text-[11px] text-slate-500">Last {range} · Google reporting can be delayed by a few days</p></div><span className="text-[10px] text-slate-400">Source: Google Search Console API</span></div>
+          {searchReady ? <>
+            <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{metrics.map(({label,value,icon:Icon,hint})=><article key={label} className={panel}><div className="flex items-center justify-between gap-2 text-xs text-slate-500"><span>{label}</span><Icon className="h-4 w-4 shrink-0 text-indigo-400"/></div><div className="mt-3 font-mono text-2xl font-semibold tabular-nums">{value}</div><p className="mt-1 text-[10px] text-slate-400">{hint}</p></article>)}</div>
+            <article className={panel}><div className="mb-4"><h3 className="text-sm font-semibold">Daily clicks & impressions</h3><p className="mt-1 text-[11px] text-slate-500">Search traffic trend across the selected period</p></div><TrendLineChart data={(gsc?.dailySeries || []).map((item)=>({label:item.date,primary:item.clicks,secondary:item.impressions}))} primaryLabel="Clicks" secondaryLabel="Impressions" emptyText="Google returned no daily rows for this period."/></article>
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-              <div className={panel}><h3 className="mb-3 text-sm font-semibold">Top search queries</h3><div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead className="text-slate-500"><tr><th className="py-2">Query</th><th className="text-right">Clicks</th><th className="text-right">Impr.</th><th className="text-right">CTR</th><th className="text-right">Pos.</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{(gsc.queries || []).map((q) => <tr key={q.query}><td className="py-2 pr-2">{q.query}</td><td className="text-right tabular-nums">{number(q.clicks)}</td><td className="text-right tabular-nums">{number(q.impressions)}</td><td className="text-right tabular-nums">{pct(q.ctr)}</td><td className="text-right tabular-nums">{q.position.toFixed(1)}</td></tr>)}</tbody></table>{!gsc.queries?.length && <p className="py-4 text-center text-xs text-slate-500">No query rows returned for this period.</p>}</div></div>
-              <div className={panel}><h3 className="mb-3 text-sm font-semibold">Top pages from Google Search</h3><div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead className="text-slate-500"><tr><th className="py-2">Page</th><th className="text-right">Clicks</th><th className="text-right">Impr.</th><th className="text-right">CTR</th><th className="text-right">Pos.</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{(gsc.pages || []).map((p) => <tr key={p.page}><td className="py-2 pr-2 max-w-[230px] truncate">{p.page.replace(data.publicUrl,'')}</td><td className="text-right tabular-nums">{number(p.clicks)}</td><td className="text-right tabular-nums">{number(p.impressions)}</td><td className="text-right tabular-nums">{pct(p.ctr)}</td><td className="text-right tabular-nums">{p.position.toFixed(1)}</td></tr>)}</tbody></table>{!gsc.pages?.length && <p className="py-4 text-center text-xs text-slate-500">No page rows returned for this period.</p>}</div></div>
-              <div className={panel}><h3 className="mb-3 text-sm font-semibold">Search performance by device</h3><HorizontalBarChart rows={(gsc.devices || []).map((d) => ({label:d.device,value:d.clicks,sublabel:`${number(d.impressions)} impressions`}))} valueSuffix=" clicks" emptyText="No device data available."/></div>
-              <div className={panel}><h3 className="mb-3 text-sm font-semibold">Top countries</h3><HorizontalBarChart rows={(gsc.countries || []).map((d) => ({label:d.country,value:d.clicks,sublabel:`${number(d.impressions)} impressions · ${pct(d.ctr)} CTR`}))} valueSuffix=" clicks" emptyText="No country data available."/></div>
+              <article className={panel}><div className="mb-3 flex items-center gap-2"><Smartphone className="h-4 w-4 text-indigo-400"/><h3 className="text-sm font-semibold">Device performance</h3></div><HorizontalBarChart rows={(gsc?.devices || []).map((item)=>({label:item.device,value:item.clicks,sublabel:`${number(item.impressions)} impressions · ${pct(item.ctr)} CTR`}))} valueSuffix=" clicks" emptyText="No device breakdown returned."/></article>
+              <article className={panel}><div className="mb-3 flex items-center gap-2"><Globe2 className="h-4 w-4 text-indigo-400"/><h3 className="text-sm font-semibold">Country performance</h3></div><HorizontalBarChart rows={(gsc?.countries || []).map((item)=>({label:item.country.toUpperCase(),value:item.clicks,sublabel:`${number(item.impressions)} impressions · ${pct(item.ctr)} CTR`}))} valueSuffix=" clicks" emptyText="No country breakdown returned."/></article>
             </div>
-          </>}
+            <article className={panel}>
+              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between"><div><h3 className="text-sm font-semibold">Search queries & pages</h3><p className="mt-1 text-[11px] text-slate-500">Filter keyword and URL results; click-through and position are Google aggregates.</p></div><div className="flex flex-wrap items-center gap-2"><div className="flex rounded-lg border border-slate-200 p-1 dark:border-slate-800">{(['queries','pages'] as const).map((item)=><button key={item} type="button" onClick={()=>setActiveTable(item)} aria-pressed={activeTable===item} className={`rounded-md px-3 py-1.5 text-xs ${activeTable===item?'bg-indigo-600 text-white':'text-slate-500'}`}>{item==='queries'?'Queries':'Pages'}</button>)}</div><div className="relative min-w-0 flex-1 md:flex-none"><Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400"/><input type="search" value={filter} onChange={(event)=>setFilter(event.target.value)} placeholder={activeTable==='queries'?'Filter queries...':'Filter URLs...'} className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs outline-none focus:border-indigo-500 md:w-56 dark:border-slate-800 dark:bg-[#080D18]"/></div></div></div>
+              <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2 pr-3">{activeTable==='queries'?'Search query':'Page URL'}</th><th className="pb-2 text-right">Clicks</th><th className="pb-2 text-right">Impressions</th><th className="pb-2 text-right">CTR</th><th className="pb-2 text-right">Position</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{activeTable==='queries' ? filteredQueries.map((item)=><tr key={item.query}><td className="max-w-[320px] truncate py-2.5 pr-3" title={item.query}>{item.query}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.clicks)}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.impressions)}</td><td className="py-2.5 text-right font-mono tabular-nums">{pct(item.ctr)}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.position.toFixed(1)}</td></tr>) : filteredSearchPages.map((item)=><tr key={item.page}><td className="max-w-[320px] truncate py-2.5 pr-3 font-mono" title={item.page}>{item.page.replace(data.publicUrl,'') || '/'}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.clicks)}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.impressions)}</td><td className="py-2.5 text-right font-mono tabular-nums">{pct(item.ctr)}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.position.toFixed(1)}</td></tr>)}</tbody></table>{(activeTable==='queries'?!filteredQueries.length:!filteredSearchPages.length)&&<div className="py-7 text-center text-xs text-slate-500">{filter?'No results match your filter.':'No rows returned for this period.'}</div>}</div>
+            </article>
+          </> : <div className={panel}><div className="flex items-start gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500"/><div><h3 className="text-sm font-semibold">Search Console data is not available</h3><p className="mt-1 text-xs leading-relaxed text-slate-500">{gsc?.error || 'The API did not return Search Console data. Confirm the connected Google account has access to this exact property.'}</p><p className="mt-2 text-[11px] text-slate-400">Property URL must match the Search Console property exactly, including https and trailing slash for URL-prefix properties.</p></div></div></div>}
         </section>
 
         <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
-          <div><h2 className="text-sm font-semibold">Technical SEO health</h2><p className="mt-1 text-xs text-slate-500">Live checks from the public NOVA website snapshot.</p></div>
-          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            {[['Sitemap URLs',number(data.sitemapCount)],['Duplicate titles',number(data.duplicateTitles.length)],['Missing descriptions',number(data.missingDescriptions.length)]].map(([label,value])=><div key={label} className={panel}><div className="text-xs text-slate-500">{label}</div><div className="mt-2 font-mono text-2xl font-semibold">{value}</div></div>)}
-            <div className={panel}><div className="space-y-2 text-xs">{[['Canonical tags',data.canonicalTagDetected],['Open Graph',data.openGraphDetected],['Schema.org JSON-LD',data.structuredDataDetected]].map(([label,ok])=><div key={String(label)} className="flex items-center gap-2"><CheckCircle2 className={`h-3.5 w-3.5 ${ok ? 'text-emerald-500':'text-amber-500'}`}/>{label}</div>)}</div></div>
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4"><div className={panel}><h3 className="mb-3 text-sm font-semibold">robots.txt</h3><pre className="max-h-48 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-[#070B14]">{data.robotsTxt}</pre></div><div className={panel}><h3 className="mb-3 text-sm font-semibold">Search visibility notes</h3><p className="text-xs text-slate-500">Search Console metrics reflect Google's reported organic search performance. Average position is an aggregate and can vary by query, device, country and time.</p><div className="mt-3 text-xs">Site: <span className="font-mono">{data.publicUrl}</span></div></div></div>
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0D1322]"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4 dark:border-slate-800"><h3 className="text-sm font-semibold">Page-level SEO inspection ({filteredPages.length})</h3><div className="relative"><Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400"/><input type="search" value={query} onChange={(e)=>setQuery(e.target.value)} placeholder="Search route or title..." className="h-9 w-64 rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs dark:border-slate-800 dark:bg-[#070B14]"/></div></div><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="text-slate-500"><tr><th className="px-4 py-3">Route</th><th className="px-4 py-3">SEO title</th><th className="px-4 py-3 text-right">Title / desc</th><th className="px-4 py-3">Sitemap</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{filteredPages.slice(0,50).map((p)=><tr key={p.slug}><td className="px-4 py-2.5 font-mono">/tools/{p.slug}</td><td className="max-w-md truncate px-4 py-2.5">{p.seoTitle}</td><td className="px-4 py-2.5 text-right font-mono">{p.titleLength}c / {p.descriptionLength}c</td><td className="px-4 py-2.5">{p.inSitemap?'Included':'Missing'}</td></tr>)}</tbody></table></div></div>
+          <div className="flex items-end justify-between gap-3"><div><h2 className="text-sm font-semibold">Technical SEO diagnostics</h2><p className="mt-1 text-xs text-slate-500">Registry and homepage checks; these are diagnostics, not a guarantee of Google indexing.</p></div><span className="text-[10px] text-slate-400">{data.pageReports.length} tool pages scanned</span></div>
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4"><article className={panel}><div className="text-xs text-slate-500">Sitemap URLs</div><div className="mt-2 font-mono text-2xl font-semibold">{number(data.sitemapCount)}</div></article><article className={panel}><div className="text-xs text-slate-500">Duplicate SEO titles</div><div className="mt-2 font-mono text-2xl font-semibold">{number(data.duplicateTitles.length)}</div></article><article className={panel}><div className="text-xs text-slate-500">Missing descriptions</div><div className="mt-2 font-mono text-2xl font-semibold">{number(data.missingDescriptions.length)}</div></article><article className={panel}><div className="text-xs text-slate-500">Pages missing sitemap</div><div className="mt-2 font-mono text-2xl font-semibold">{number(data.pageReports.filter((item)=>!item.inSitemap).length)}</div></article></div>
+          <article className={panel}><div className="mb-3 flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-indigo-400"/><h3 className="text-sm font-semibold">Technical checks</h3></div><div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{technicalChecks.map((item)=><div key={item.label} className="flex min-w-0 items-start gap-2 rounded-lg border border-slate-100 p-3 dark:border-slate-800"><span className="mt-0.5">{item.ok?<CheckCircle2 className="h-4 w-4 text-emerald-500"/>:<AlertTriangle className="h-4 w-4 text-amber-500"/>}</span><div className="min-w-0"><p className="text-xs font-medium">{item.label}</p><p className="mt-1 text-[10px] text-slate-500">{item.detail}</p></div><span className={`ml-auto shrink-0 text-[10px] ${item.ok?'text-emerald-500':'text-amber-500'}`}>{item.ok?'Detected':'Not detected'}</span></div>)}</div></article>
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2"><article className={panel}><h3 className="mb-3 text-sm font-semibold">robots.txt</h3><pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] leading-relaxed dark:border-slate-800 dark:bg-[#080D18]">{data.robotsTxt || 'robots.txt content was not returned.'}</pre><a href={`${data.publicUrl.replace(/\/$/,'')}/robots.txt`} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1 text-[11px] text-indigo-500">Open robots.txt <ExternalLink className="h-3 w-3"/></a></article><article className={panel}><h3 className="mb-3 text-sm font-semibold">SEO audit notes</h3><ul className="space-y-2 text-xs leading-relaxed text-slate-500"><li>• Sitemap coverage is compared with the current tool registry snapshot.</li><li>• Duplicate title checks are based on effective registry SEO titles.</li><li>• Homepage metadata checks do not confirm every route has valid metadata.</li><li>• Search Console can omit anonymized queries and recently collected data.</li></ul><a href={`${data.publicUrl.replace(/\/$/,'')}/sitemap.xml`} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1 text-[11px] text-indigo-500">Open sitemap <ExternalLink className="h-3 w-3"/></a></article></div>
+          <article className={panel}><div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><div><h3 className="text-sm font-semibold">Page-level SEO inspection</h3><p className="mt-1 text-[11px] text-slate-500">Search by tool name, route, title or description.</p></div><div className="relative"><Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400"/><input type="search" value={filter} onChange={(event)=>setFilter(event.target.value)} placeholder="Filter SEO pages..." className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs sm:w-64 dark:border-slate-800 dark:bg-[#080D18]"/></div></div><div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2 pr-3">Tool / route</th><th className="pb-2 pr-3">SEO title</th><th className="pb-2 text-right">Title</th><th className="pb-2 text-right">Description</th><th className="pb-2 text-right">Sitemap</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{filteredSeoPages.slice(0,100).map((item)=><tr key={item.slug}><td className="max-w-[190px] py-2.5 pr-3"><div className="truncate font-medium">{item.name}</div><div className="truncate font-mono text-[10px] text-slate-500">/tools/{item.slug}</div></td><td className="max-w-[300px] truncate py-2.5 pr-3" title={item.seoTitle}>{item.seoTitle}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.titleLength}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.descriptionLength}</td><td className="py-2.5 text-right">{item.inSitemap?<span className="text-emerald-500">Included</span>:<span className="text-amber-500">Missing</span>}</td></tr>)}</tbody></table>{!filteredSeoPages.length&&<div className="py-7 text-center text-xs text-slate-500">No SEO pages match this filter.</div>}</div><p className="mt-3 text-[10px] text-slate-400">Showing up to 100 matching pages. CSV export includes the complete page report returned by the API.</p></article>
         </section>
       </>}
     </div>
