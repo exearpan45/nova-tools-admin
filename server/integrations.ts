@@ -586,11 +586,13 @@ export async function queryGa4Analytics(startDate: string, endDate: string) {
       report(['sessionDefaultChannelGroup'], ['sessions'], 10),
       report(['country'], ['sessions', 'totalUsers'], 20),
       report(['eventName'], ['eventCount', 'totalUsers'], 20),
-      report(['landingPagePlusQueryString'], ['sessions', 'activeUsers', 'bounceRate'], 20),
+      report(['landingPage'], ['sessions', 'activeUsers', 'bounceRate'], 20),
     ]);
 
-    if (!summaryResp.ok) {
-      const msg = `GA4 Data API error (HTTP ${summaryResp.status})`;
+    const responses = [summaryResp, dailyResp, pagesResp, devicesResp, sourcesResp, countriesResp, eventsResp, landingResp];
+    const failedResponse = responses.find((response) => !response.ok);
+    if (failedResponse) {
+      const msg = `GA4 Data API report failed (HTTP ${failedResponse.status}). One or more report dimensions or metrics may be unavailable.`;
       createNotification({
         title: 'GA4 Synchronization Failed',
         message: msg,
