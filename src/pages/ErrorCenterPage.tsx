@@ -5,6 +5,7 @@ import {
   Database, Layers3, CircleHelp, ClipboardList,
 } from 'lucide-react';
 import type { NotificationItem } from '../types/admin';
+import { apiRequest } from '../api/client';
 
 type Kind = 'all' | 'errors' | 'changes';
 type Level = 'all' | 'critical' | 'high' | 'medium' | 'low' | 'info';
@@ -131,6 +132,22 @@ export const ErrorCenterPage: React.FC<Props> = ({ notifications, onRefresh, ref
   const high = records.filter(n => isError(n) && levelFor(n) === 'high').length;
   const changes = records.filter(isChange).length;
   const selectedIsChange = selected ? isChange(selected) : false;
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const updateStatus = async (status: NotificationItem['status']) => {
+    if (!selected || updatingStatus) return;
+    setUpdatingStatus(true);
+    try {
+      await apiRequest('/api/admin/notifications/' + encodeURIComponent(selected.id), {
+        method: 'PATCH', body: JSON.stringify({ status }),
+      });
+      setSelected({ ...selected, status });
+      onRefresh();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Unable to update this event status.');
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
 
   return (
     <div className="min-w-0 space-y-5">
@@ -265,6 +282,12 @@ export const ErrorCenterPage: React.FC<Props> = ({ notifications, onRefresh, ref
               <section className="rounded-xl border border-amber-500/20 bg-amber-500/[.05] p-4">
                 <h4 className="flex items-center gap-2 text-sm font-semibold text-amber-700 dark:text-amber-300"><AlertTriangle className="h-4 w-4" /> Root-cause confidence: not established</h4>
                 <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-400">The current notification schema stores a title, message, severity, source type, related ID, status and timestamp. It does not store a stack trace, request URL, browser/device details, deployment SHA, affected-user count or verified resolution. Those details must come from the original reporting system; this page deliberately does not fabricate them.</p>
+              </section>
+
+              <section className="flex flex-wrap gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+                <button type="button" disabled={updatingStatus || selected.status === 'read'} onClick={() => void updateStatus('read')} className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{updatingStatus ? 'Saving…' : 'Mark as reviewed'}</button>
+                <button type="button" disabled={updatingStatus || selected.status === 'archived'} onClick={() => void updateStatus('archived')} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold disabled:opacity-50 dark:border-slate-700">Archive event</button>
+                <button type="button" disabled={updatingStatus || selected.status === 'unread'} onClick={() => void updateStatus('unread')} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold disabled:opacity-50 dark:border-slate-700">Reopen</button>
               </section>
 
               <section>
