@@ -138,6 +138,9 @@ export interface AnalyticsPayload {
   topPages?: Array<{ path: string; pageViews: number; activeUsers: number }>;
   devices?: Array<{ category: string; sessions: number }>;
   sources?: Array<{ channel: string; sessions: number }>;
+  countries?: Array<{ country: string; sessions: number; users: number }>;
+  events?: Array<{ name: string; count: number; users: number }>;
+  landingPages?: Array<{ path: string; sessions: number; activeUsers: number; bounceRate: number }>;
 }
 
 export interface ContactReply {
