@@ -73,12 +73,19 @@ export const AnalyticsPage: React.FC = () => {
     downloadCsv('nova-ga4-' + range + '-report.csv', rows);
   };
   const metrics = [
-    { label: 'Total users', value: fmt(totals?.totalUsers || 0), icon: Users, note: 'Users in selected period' },
-    { label: 'Active users', value: fmt(totals?.activeUsers || 0), icon: Activity, note: 'Active users in selected period' },
-    { label: 'Sessions', value: fmt(totals?.sessions || 0), icon: MousePointerClick, note: 'Total sessions' },
-    { label: 'Page views', value: fmt(totals?.pageViews || 0), icon: Eye, note: 'Total screen and page views' },
-    { label: 'Engagement rate', value: percent(totals?.engagementRate || 0), icon: TrendingUp, note: 'Engaged sessions / sessions' },
+    { label: 'Total users', key: 'totalUsers' as const, value: fmt(totals?.totalUsers || 0), icon: Users, note: 'Users in selected period' },
+    { label: 'Active users', key: 'activeUsers' as const, value: fmt(totals?.activeUsers || 0), icon: Activity, note: 'Active users in selected period' },
+    { label: 'Sessions', key: 'sessions' as const, value: fmt(totals?.sessions || 0), icon: MousePointerClick, note: 'Total sessions' },
+    { label: 'Page views', key: 'pageViews' as const, value: fmt(totals?.pageViews || 0), icon: Eye, note: 'Total screen and page views' },
+    { label: 'Engagement rate', key: 'engagementRate' as const, value: percent(totals?.engagementRate || 0), icon: TrendingUp, note: 'Engaged sessions / sessions', rate: true },
   ];
+  const comparison = (key: keyof NonNullable<typeof data>['totals'], rate = false) => {
+    const previous = data?.previousTotals?.[key];
+    const current = totals?.[key];
+    if (!data?.comparisonAvailable || previous == null || current == null || previous === 0) return null;
+    const change = rate ? (Number(current) - Number(previous)) * 100 : ((Number(current) - Number(previous)) / Number(previous)) * 100;
+    return { change, label: `${change > 0 ? '+' : ''}${change.toFixed(1)}% vs previous period` };
+  };
 
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-5 sm:space-y-6">
@@ -133,13 +140,14 @@ export const AnalyticsPage: React.FC = () => {
       {connected && totals && (
         <>
           <section className="space-y-3">
-            <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Performance overview</h2><span className="text-[11px] text-slate-500">Selected period: {RANGES.find((item) => item.id === range)?.label}</span></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">Performance overview</h2><p className="mt-1 text-[11px] text-slate-500">Compared with the immediately preceding period of equal length</p></div><span className="text-[11px] text-slate-500">Selected period: {RANGES.find((item) => item.id === range)?.label}</span></div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
               {metrics.map(({ label, value, icon: Icon, note }) => (
                 <article key={label} className={panel}>
                   <div className="flex items-center justify-between gap-2"><span className="text-xs font-medium text-slate-500">{label}</span><Icon className="h-4 w-4 shrink-0 text-indigo-400" /></div>
                   <div className="mt-3 break-words font-mono text-2xl font-semibold tabular-nums">{value}</div>
                   <p className="mt-1 text-[10px] text-slate-400">{note}</p>
+                  {(() => { const delta = comparison(label === 'Total users' ? 'totalUsers' : label === 'Active users' ? 'activeUsers' : label === 'Sessions' ? 'sessions' : label === 'Page views' ? 'pageViews' : 'engagementRate', label === 'Engagement rate'); return delta ? <p className={`mt-2 text-[10px] font-semibold ${delta.change >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>{delta.label}</p> : <p className="mt-2 text-[10px] text-slate-400">Comparison unavailable</p>; })()}
                 </article>
               ))}
             </div>
