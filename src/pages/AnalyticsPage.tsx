@@ -79,7 +79,7 @@ export const AnalyticsPage: React.FC = () => {
     { label: 'Page views', key: 'pageViews' as const, value: fmt(totals?.pageViews || 0), icon: Eye, note: 'Total screen and page views' },
     { label: 'Engagement rate', key: 'engagementRate' as const, value: percent(totals?.engagementRate || 0), icon: TrendingUp, note: 'Engaged sessions / sessions', rate: true },
   ];
-  const comparison = (key: keyof NonNullable<typeof data>['totals'], rate = false) => {
+  const comparison = (key: 'totalUsers' | 'activeUsers' | 'sessions' | 'pageViews' | 'engagementRate', rate = false) => {
     const previous = data?.previousTotals?.[key];
     const current = totals?.[key];
     if (!data?.comparisonAvailable || previous == null || current == null || previous === 0) return null;
