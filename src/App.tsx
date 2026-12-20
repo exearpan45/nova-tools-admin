@@ -23,6 +23,22 @@ const ErrorCenterPage = lazy(() => import('./pages/ErrorCenterPage').then((m) =>
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const PublicFeedbackPage = lazy(() => import('./pages/PublicFeedbackPage').then((m) => ({ default: m.PublicFeedbackPage })));
 
+class RuntimeErrorBoundary extends React.Component<{ onError: (error: Error, info: React.ErrorInfo) => void; children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: Error, info: React.ErrorInfo) { this.props.onError(error, info); }
+  render() {
+    if (this.state.failed) return (
+      <div role="alert" className="m-4 rounded-2xl border border-rose-500/25 bg-rose-500/[.06] p-6">
+        <div className="text-sm font-semibold text-rose-500">This section encountered an unexpected error.</div>
+        <p className="mt-2 text-xs leading-5 text-slate-500">The issue has been sent to the admin error feed when the connection is available. You can switch to another section or reload this page.</p>
+        <button type="button" onClick={() => this.setState({ failed: false })} className="mt-4 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white">Try again</button>
+      </div>
+    );
+    return this.props.children;
+  }
+}
+
 const PageLoader: React.FC = () => (
   <div className="py-20 text-center text-xs text-slate-500 dark:text-slate-400">Loading module...</div>
 );
@@ -131,6 +147,20 @@ export default function App() {
     }
   };
 
+  const reportRuntimeError = (error: Error, info: React.ErrorInfo) => {
+    void apiRequest('/api/admin/client-errors', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: error.name,
+        message: error.message,
+        stack: (error.stack || '') + '\n' + (info.componentStack || ''),
+        page: window.location.pathname,
+      }),
+    }).catch(() => {
+      // Keep the UI recovery path available even if telemetry is offline.
+    });
+  };
+
   const handleLogout = async () => {
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' });
@@ -172,6 +202,7 @@ export default function App() {
       notificationRefreshing={notificationRefreshing}
       onRefreshNotifications={() => void fetchNotifications()}
     >
+      <RuntimeErrorBoundary onError={reportRuntimeError}>
       <Suspense fallback={<PageLoader />}>
         {section === 'dashboard' && <DashboardPage onNavigate={setSection} />}
         {section === 'control-room' && <ControlRoomPage onNavigate={setSection} />}
@@ -191,6 +222,7 @@ export default function App() {
         {section === 'error-center' && <ErrorCenterPage notifications={notifications} onRefresh={() => void fetchNotifications()} refreshing={notificationRefreshing} error={notificationError} />}
         {section === 'profile' && <ProfilePage />}
       </Suspense>
+      </RuntimeErrorBoundary>
     </Layout>
   );
 }
