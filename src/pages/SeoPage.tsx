@@ -21,6 +21,7 @@ interface SeoResponse {
     pages?: Array<{ page: string; clicks: number; impressions: number; ctr: number; position: number }>;
     devices?: Array<{ device: string; clicks: number; impressions: number; ctr: number; position: number }>;
     countries?: Array<{ country: string; clicks: number; impressions: number; ctr: number; position: number }>;
+    reportWarnings?: string[];
   };
 }
 const ranges = ['7d', '30d', '90d'] as const;
@@ -106,6 +107,7 @@ export const SeoPage: React.FC = () => {
         <section className="space-y-3">
           <div className="flex flex-wrap items-end justify-between gap-2"><div><h2 className="text-sm font-semibold">Search performance</h2><p className="mt-1 text-[11px] text-slate-500">Last {range} · Google reporting can be delayed by a few days</p></div><span className="text-[10px] text-slate-400">Source: Google Search Console API</span></div>
           {searchReady ? <>
+            {!!gsc?.reportWarnings?.length && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200"><p className="font-semibold">Some optional reports could not be loaded</p><ul className="mt-1 list-inside list-disc">{gsc.reportWarnings.map((warning)=><li key={warning} className="break-words">{warning}</li>)}</ul></div>}
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{metrics.map(({label,value,icon:Icon,hint})=><article key={label} className={panel}><div className="flex items-center justify-between gap-2 text-xs text-slate-500"><span>{label}</span><Icon className="h-4 w-4 shrink-0 text-indigo-400"/></div><div className="mt-3 font-mono text-2xl font-semibold tabular-nums">{value}</div><p className="mt-1 text-[10px] text-slate-400">{hint}</p></article>)}</div>
             <article className={panel}><div className="mb-4"><h3 className="text-sm font-semibold">Daily clicks & impressions</h3><p className="mt-1 text-[11px] text-slate-500">Search traffic trend across the selected period</p></div><TrendLineChart data={(gsc?.dailySeries || []).map((item)=>({label:item.date,primary:item.clicks,secondary:item.impressions}))} primaryLabel="Clicks" secondaryLabel="Impressions" emptyText="Google returned no daily rows for this period."/></article>
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
