@@ -687,64 +687,67 @@ export async function querySearchConsole(startDate: string, endDate: string) {
       optional: true,
       siteUrl: process.env.GSC_SITE_URL || 'https://nova-tools-dun.vercel.app/',
       error: oauthStatus.configured
-        ? 'Reconnect Google Analytics and approve Search Console read-only access.'
+        ? 'Reconnect Google OAuth and approve Search Console read-only access.'
         : (account.error || 'Google Search Console OAuth is not connected.'),
     };
   }
+
   const siteUrl = (process.env.GSC_SITE_URL || 'https://nova-tools-dun.vercel.app/').trim();
   try {
     const token = await getGoogleAccessToken(['https://www.googleapis.com/auth/webmasters.readonly']);
     const apiUrl = `https://searchconsole.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-    const run = (dimensions: string[] = [], rowLimit = 100) => fetch(apiUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ startDate, endDate, ...(dimensions.length ? { dimensions } : {}), rowLimit }),
-      signal: AbortSignal.timeout(10000),
-    });
-    const [totalsResp, dailyResp, queriesResp, pagesResp, devicesResp, countriesResp] = await Promise.all([
+    const run = async (dimensions: string[] = [], rowLimit = 100) => {
+      const response = await fetch(apiUrl, {
+        method: 'POST', headers,
+        body: JSON.stringify({ startDate, endDate, ...(dimensions.length ? { dimensions } : {}), rowLimit }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '');
+        throw new Error(`HTTP ${response.status}${detail ? `: ${detail.slice(0, 220)}` : ''}`);
+      }
+      return await response.json() as { rows?: Array<{ keys?: string[]; clicks?: number; impressions?: number; ctr?: number; position?: number }> };
+    };
+
+    // The totals report is essential. Secondary breakdowns fail independently so
+    // one unsupported dimension cannot blank the entire Search Console dashboard.
+    const [totalsResult, dailyResult, queriesResult, pagesResult, devicesResult, countriesResult] = await Promise.allSettled([
       run([], 1), run(['date'], 90), run(['query'], 50), run(['page'], 50), run(['device'], 10), run(['country'], 20),
     ]);
-    const failed = [totalsResp, dailyResp, queriesResp, pagesResp, devicesResp, countriesResp].find((response) => !response.ok);
-    if (failed) {
-      return { configured: true, optional: true, siteUrl, error: `Search Console API returned HTTP ${failed.status}` };
+    if (totalsResult.status === 'rejected') {
+      const reason = totalsResult.reason instanceof Error ? totalsResult.reason.message : 'Search Console totals request failed.';
+      return { configured: true, optional: true, siteUrl, error: reason };
     }
-    type Row = { keys: string[]; clicks: number; impressions: number; ctr: number; position: number };
-    const [totalsJson, dailyJson, qJson, pJson, dJson, countryJson] = await Promise.all([
-      totalsResp.json(), dailyResp.json(), queriesResp.json(), pagesResp.json(), devicesResp.json(), countriesResp.json(),
-    ]) as Array<{ rows?: Row[] }>;
-    const totals = totalsJson.rows?.[0];
+
+    type Row = { keys?: string[]; clicks?: number; impressions?: number; ctr?: number; position?: number };
+    const rows = (result: PromiseSettledResult<{ rows?: Row[] }>) => result.status === 'fulfilled' ? (result.value.rows || []) : [];
+    const warnings = [
+      ['dailySeries', dailyResult], ['queries', queriesResult], ['pages', pagesResult],
+      ['devices', devicesResult], ['countries', countriesResult],
+    ].flatMap(([name, result]) => (result as PromiseSettledResult<unknown>).status === 'rejected'
+      ? [`${name}: ${(result as PromiseRejectedResult).reason instanceof Error ? (result as PromiseRejectedResult).reason.message : 'request failed'}`]
+      : []);
+    const mapRow = (row: Row) => ({
+      clicks: Number(row.clicks || 0), impressions: Number(row.impressions || 0),
+      ctr: Number(row.ctr || 0), position: Number(row.position || 0),
+    });
+    const totalRow = rows(totalsResult)[0];
+    const dailyRows = rows(dailyResult).map((row) => ({ date: row.keys?.[0] || '', ...mapRow(row) })).sort((a, b) => a.date.localeCompare(b.date));
+    const queryRows = rows(queriesResult).map((row) => ({ query: row.keys?.[0] || '', ...mapRow(row) }));
+    const pageRows = rows(pagesResult).map((row) => ({ page: row.keys?.[0] || '', ...mapRow(row) }));
+    const deviceRows = rows(devicesResult).map((row) => ({ device: row.keys?.[0] || 'Unknown', ...mapRow(row) }));
+    const countryRows = rows(countriesResult).map((row) => ({ country: row.keys?.[0] || 'Unknown', ...mapRow(row) }));
     return {
-      configured: true,
-      optional: true,
-      siteUrl,
-      range: { startDate, endDate },
-      totals: {
-        clicks: totals?.clicks || 0, impressions: totals?.impressions || 0,
-        ctr: totals?.ctr || 0, position: totals?.position || 0,
-      },
-      dailySeries: (dailyJson.rows || []).map((r) => ({
-        date: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position,
-      })),
-      queries: (qJson.rows || []).map((r) => ({
-        query: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position,
-      })),
-      pages: (pJson.rows || []).map((r) => ({
-        page: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position,
-      })),
-      devices: (dJson.rows || []).map((r) => ({
-        device: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position,
-      })),
-      countries: (countryJson.rows || []).map((r) => ({
-        country: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position,
-      })),
+      configured: true, optional: true, siteUrl, range: { startDate, endDate },
+      totals: { clicks: Number(totalRow?.clicks || 0), impressions: Number(totalRow?.impressions || 0), ctr: Number(totalRow?.ctr || 0), position: Number(totalRow?.position || 0) },
+      dailySeries: dailyRows, queries: queryRows, pages: pageRows, devices: deviceRows, countries: countryRows,
+      reportWarnings: warnings,
       error: null,
     };
   } catch (err) {
     return {
-      configured: true,
-      optional: true,
-      siteUrl,
+      configured: true, optional: true, siteUrl,
       error: err instanceof Error ? err.message : 'Failed to query Search Console API',
     };
   }
