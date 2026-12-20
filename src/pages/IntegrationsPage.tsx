@@ -169,7 +169,7 @@ export const IntegrationsPage: React.FC = () => {
                     </span>
                   </div>
 
-                  {(intg.lastError || intg.provider === 'ga4' || intg.provider === 'gsc') && (
+                  {(intg.lastError || (intg.optional && intg.status === 'not_configured' && (intg.provider === 'ga4' || intg.provider === 'gsc'))) && (
                     <div
                       className={
                         isCalmOptional
@@ -178,9 +178,9 @@ export const IntegrationsPage: React.FC = () => {
                       }
                     >
                       {intg.provider === 'ga4' && intg.status === 'not_configured'
-                        ? 'OpenSEO has the selected GA4 property (NOVA TOOLS 2 · 567373729). NOVA Admin reporting requires GA4_PROPERTY_ID plus a connected OAuth Google account or a valid service account.'
+                        ? 'OpenSEO has the selected GA4 property (NOVA TOOLS 2 · 567373729). NOVA Admin reporting requires GA4_PROPERTY_ID and a connected Google OAuth account or valid service account.'
                         : intg.provider === 'gsc' && intg.status === 'not_configured'
-                          ? 'Search Console is connected in OpenSEO. NOVA Admin cannot import Search Console reports until a valid GOOGLE_SERVICE_ACCOUNT_JSON is configured and granted access to the property.'
+                          ? 'Connect Google OAuth with Search Console read-only permission and ensure the Google account has access to the configured Search Console property.'
                           : intg.lastError}
                     </div>
                   )}
