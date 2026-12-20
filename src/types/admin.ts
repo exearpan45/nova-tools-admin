@@ -134,6 +134,14 @@ export interface AnalyticsPayload {
     pageViews: number;
     engagementRate: number;
   };
+  previousTotals?: {
+    totalUsers: number;
+    activeUsers: number;
+    sessions: number;
+    pageViews: number;
+    engagementRate: number;
+  } | null;
+  comparisonAvailable?: boolean;
   dailySeries?: Array<{ date: string; activeUsers: number; pageViews: number; sessions: number }>;
   topPages?: Array<{ path: string; pageViews: number; activeUsers: number }>;
   devices?: Array<{ category: string; sessions: number }>;
