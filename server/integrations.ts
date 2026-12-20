@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { getDb, isSupabaseServerConfigured, recordAuditLog, createNotification } from './db.ts';
 import { getAuthStatus } from './auth.ts';
 import { getGa4Config, parseGoogleServiceAccount } from './env.ts';
+import { getGoogleOAuthAccessToken, getGoogleOAuthConnectionStatus, isGoogleOAuthConfigured } from './googleOAuth.ts';
 
 export type IntegrationStatus =
   | 'connected'
@@ -265,6 +266,7 @@ export async function checkAllIntegrations(): Promise<IntegrationState[]> {
 
   // 4. Google Analytics 4 (STRICTLY OPTIONAL)
   const ga4Config = getGa4Config();
+  const oauthStatus = await getGoogleOAuthConnectionStatus();
   const ga4State: IntegrationState = ga4Config.enabled
     ? await verifyGoogleIntegration('ga4', 'Google Analytics 4 (G-X5PB7K7H9N)', [
         'https://www.googleapis.com/auth/analytics.readonly',
@@ -277,18 +279,17 @@ export async function checkAllIntegrations(): Promise<IntegrationState[]> {
         lastCheckedAt: now,
         lastSuccessAt: null,
         lastSyncAt: null,
-        lastError:
-          ga4Config.serviceAccount.configured && !ga4Config.serviceAccount.valid
-            ? ga4Config.serviceAccount.error
-            : 'Google Analytics not configured',
-        availableOperations: ['Public site uses measurement ID G-X5PB7K7H9N (GA4 Data API disabled until configured)'],
+        lastError: ga4Config.message || 'Google Analytics not configured',
+        availableOperations: ['Public site measurement ID G-X5PB7K7H9N'],
         missingPermissions: [
-          ...(!ga4Config.propertyId ? ['GA4_PROPERTY_ID (optional)'] : []),
-          ...(!ga4Config.serviceAccount.valid ? ['GOOGLE_SERVICE_ACCOUNT_JSON (optional)'] : []),
+          ...(!ga4Config.propertyId ? ['GA4_PROPERTY_ID'] : []),
+          ...(!ga4Config.serviceAccount.valid && !oauthStatus.configured ? ['Google OAuth client credentials, encryption key, and Supabase'] : []),
+          ...(oauthStatus.configured && !oauthStatus.connected ? ['Connect Google Analytics in Integration Center'] : []),
         ],
         setupInstructions: [
-          'Optional: Set GA4_PROPERTY_ID and GOOGLE_SERVICE_ACCOUNT_JSON to enable Analytics Data API charts.',
-          'All other NOVA Control Center modules operate normally without Google Analytics.',
+          'Set GA4_PROPERTY_ID to the GA4 numeric property ID.',
+          'Use Connect Google Analytics in Integration Center to authorize the Google account.',
+          'Grant that Google account Viewer access to the GA4 property.',
         ],
       };
   saveIntegrationRecord(ga4State);
@@ -417,49 +418,42 @@ export async function checkAllIntegrations(): Promise<IntegrationState[]> {
 
 async function getGoogleAccessToken(scopes: string[]): Promise<string> {
   const check = parseGoogleServiceAccount();
-  if (!check.configured || !check.valid || !check.credentials) {
-    throw new Error(check.error || 'Google Analytics not configured');
-  }
-  const sa = check.credentials;
-  const nowSec = Math.floor(Date.now() / 1000);
-  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
-  const claim = Buffer.from(
-    JSON.stringify({
+  if (check.configured && check.valid && check.credentials) {
+    const sa = check.credentials;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const claim = Buffer.from(JSON.stringify({
       iss: sa.client_email,
       scope: scopes.join(' '),
       aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
       iat: nowSec,
       exp: nowSec + 3600,
-    })
-  ).toString('base64url');
-
-  let signature: string;
-  try {
-    const signer = crypto.createSign('RSA-SHA256');
-    signer.update(`${header}.${claim}`);
-    signature = signer.sign(sa.private_key, 'base64url');
-  } catch {
-    throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON private_key is invalid or malformed.');
+    })).toString('base64url');
+    let signature: string;
+    try {
+      const signer = crypto.createSign('RSA-SHA256');
+      signer.update(`${header}.${claim}`);
+      signature = signer.sign(sa.private_key, 'base64url');
+    } catch {
+      throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON private_key is invalid or malformed.');
+    }
+    const assertion = `${header}.${claim}.${signature}`;
+    const tokenResp = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!tokenResp.ok) throw new Error(`Google service-account token exchange failed (HTTP ${tokenResp.status}).`);
+    const tokenJson = await tokenResp.json() as { access_token?: string };
+    if (!tokenJson.access_token) throw new Error('Google service-account response did not include an access token.');
+    return tokenJson.access_token;
   }
-  const assertion = `${header}.${claim}.${signature}`;
-
-  const tokenResp = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion,
-    }),
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!tokenResp.ok) {
-    const errText = await tokenResp.text();
-    throw new Error(`Google OAuth token exchange failed (${tokenResp.status}): ${errText.slice(0, 160)}`);
+  if (scopes.includes('https://www.googleapis.com/auth/analytics.readonly')) {
+    return getGoogleOAuthAccessToken();
   }
-  const tokenJson = (await tokenResp.json()) as { access_token: string };
-  return tokenJson.access_token;
+  throw new Error('Search Console still requires GOOGLE_SERVICE_ACCOUNT_JSON; GA4 OAuth does not grant Search Console access.');
 }
-
 async function verifyGoogleIntegration(
   provider: 'ga4' | 'gsc',
   label: string,
@@ -504,8 +498,8 @@ async function verifyGoogleIntegration(
         lastSyncAt: resp.ok ? now : null,
         lastError: resp.ok ? null : `GA4 Data API returned HTTP ${resp.status}`,
         availableOperations: resp.ok ? ['GA4 Data API reports', 'Traffic & device breakdown', 'Tool usage events'] : [],
-        missingPermissions: resp.ok ? [] : ['Grant service account Viewer access on GA4 property'],
-        setupInstructions: ['GA4 property ID: ' + propId],
+        missingPermissions: resp.ok ? [] : ['Grant the connected Google account Viewer access on the GA4 property'],
+        setupInstructions: ['GA4 property ID: ' + propId, 'Authentication: ' + (parseGoogleServiceAccount().valid ? 'service account' : 'Google OAuth user account')],
       };
     } else {
       const siteUrl = (process.env.GSC_SITE_URL || 'https://nova-tools-dun.vercel.app/').trim();
