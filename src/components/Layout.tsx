@@ -51,7 +51,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'analytics', label: 'NOVA Insights', icon: BarChart3, group: 'Operations' },
   { id: 'operations', label: 'Operations Centre', icon: Workflow, group: 'Operations' },
   { id: 'notifications', label: 'NOVA Pulse', icon: BellRing, group: 'Operations' },
-  { id: 'error-center', label: 'Error & Change Center', icon: Bug, group: 'Operations' },
+  { id: 'error-center', label: 'Error & Change Center', icon: Bug, group: 'Operations' },\n  { id: 'deployments', label: 'Deployment Monitor', icon: Rocket, group: 'Platform' },
   { id: 'ratings', label: 'Ratings', icon: Star, group: 'Operations' },
   { id: 'inbox', label: 'Contact Inbox', icon: Inbox, group: 'Content & Growth' },
   { id: 'cms', label: 'Content CMS', icon: FileText, group: 'Content & Growth' },
