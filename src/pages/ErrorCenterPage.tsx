@@ -281,7 +281,7 @@ export const ErrorCenterPage: React.FC<Props> = ({ notifications, onRefresh, ref
 
               <section className="rounded-xl border border-amber-500/20 bg-amber-500/[.05] p-4">
                 <h4 className="flex items-center gap-2 text-sm font-semibold text-amber-700 dark:text-amber-300"><AlertTriangle className="h-4 w-4" /> Root-cause confidence: not established</h4>
-                <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-400">The current notification schema stores a title, message, severity, source type, related ID, status and timestamp. It does not store a stack trace, request URL, browser/device details, deployment SHA, affected-user count or verified resolution. Those details must come from the original reporting system; this page deliberately does not fabricate them.</p>
+                <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-400">The browser runtime reporter now records a bounded, scrubbed component stack and page path in the notification message when an authenticated admin session is active. It does not collect visitor errors from the public NOVA Tools site, network traces, device fingerprints, deployment SHA, affected-user counts or verified resolution.</p>
               </section>
 
               <section className="flex flex-wrap gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
