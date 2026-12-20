@@ -722,12 +722,18 @@ export async function querySearchConsole(startDate: string, endDate: string) {
 
     type Row = { keys?: string[]; clicks?: number; impressions?: number; ctr?: number; position?: number };
     const rows = (result: PromiseSettledResult<{ rows?: Row[] }>) => result.status === 'fulfilled' ? (result.value.rows || []) : [];
+    const warningFor = (name: string, result: PromiseSettledResult<unknown>): string[] => {
+      if (result.status !== 'rejected') return [];
+      const reason = result.reason;
+      return [`${name}: ${reason instanceof Error ? reason.message : 'request failed'}`];
+    };
     const warnings = [
-      ['dailySeries', dailyResult], ['queries', queriesResult], ['pages', pagesResult],
-      ['devices', devicesResult], ['countries', countriesResult],
-    ].flatMap(([name, result]) => (result as PromiseSettledResult<unknown>).status === 'rejected'
-      ? [`${name}: ${(result as PromiseRejectedResult).reason instanceof Error ? (result as PromiseRejectedResult).reason.message : 'request failed'}`]
-      : []);
+      ...warningFor('dailySeries', dailyResult),
+      ...warningFor('queries', queriesResult),
+      ...warningFor('pages', pagesResult),
+      ...warningFor('devices', devicesResult),
+      ...warningFor('countries', countriesResult),
+    ];
     const mapRow = (row: Row) => ({
       clicks: Number(row.clicks || 0), impressions: Number(row.impressions || 0),
       ctr: Number(row.ctr || 0), position: Number(row.position || 0),
