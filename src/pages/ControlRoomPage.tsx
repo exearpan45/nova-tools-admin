@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { apiRequest } from '../api/client';
 import type { IntegrationState, NotificationItem } from '../types/admin';
 import {
-  Activity, ArrowUpRight, BarChart3, BookOpen, Bug, FileText, Globe,
+  Activity, AlertTriangle, ArrowUpRight, BarChart3, BookOpen, Bug, FileText, Globe,
   Layers, LockKeyhole, Mail, Plug, RotateCcw, Settings, ShieldCheck,
   Star, Wrench, DatabaseBackup, History, ExternalLink, RefreshCw, Inbox, BellRing,
 } from 'lucide-react';
