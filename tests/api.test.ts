@@ -146,7 +146,7 @@ test('login rejects non-owner (403) and wrong password (401), accepts owner (200
   assert.equal(ok.status, 200);
 });
 
-test('tool metadata updates validate slugs, block duplicates, and persist overrides', async () => {
+test('tool metadata updates validate slugs and fail honestly when GitHub publishing is unavailable', async () => {
   const listResp = await fetch(`${baseUrl}/api/admin/tools`, {
     headers: { Authorization: `Bearer ${ownerToken}` },
   });
@@ -168,7 +168,10 @@ test('tool metadata updates validate slugs, block duplicates, and persist overri
     headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ featured: true, status: 'active' }),
   });
-  assert.equal(okResp.status, 200);
+  assert.equal(okResp.status, 503);
+  const publishFailure = await okResp.json() as { savedLocally?: boolean; error?: string };
+  assert.equal(publishFailure.savedLocally, false);
+  assert.ok(publishFailure.error);
 });
 
 test('CMS drafts, revisions, rollback, and honest GitHub publish failure work cleanly', async () => {
@@ -337,7 +340,7 @@ test('NOVA Pulse lists notifications, updates individual states, and performs at
   assert.equal(invalidBulk.status, 400);
 });
 
-test('settings persist and audit logs record administrative operations', async () => {
+test('settings do not claim persistence when GitHub publishing is unavailable', async () => {
   const putResp = await fetch(`${baseUrl}/api/admin/settings`, {
     method: 'PUT',
     headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
@@ -345,14 +348,17 @@ test('settings persist and audit logs record administrative operations', async (
       settings: { siteName: 'NOVA Tools', contactEmail: 'exe.arpan45@gmail.com', defaultTheme: 'dark' },
     }),
   });
-  assert.equal(putResp.status, 200);
+  assert.equal(putResp.status, 503);
+  const publishFailure = await putResp.json() as { savedLocally?: boolean; error?: string };
+  assert.equal(publishFailure.savedLocally, false);
+  assert.ok(publishFailure.error);
 
   const auditResp = await fetch(`${baseUrl}/api/admin/audit`, {
     headers: { Authorization: `Bearer ${ownerToken}` },
   });
   assert.equal(auditResp.status, 200);
   const auditData = (await auditResp.json()) as { logs: Array<{ action: string }> };
-  assert.ok(auditData.logs.some((l) => l.action === 'settings.update'));
+  assert.ok(!auditData.logs.some((l) => l.action === 'settings.update'));
   assert.ok(auditData.logs.some((l) => l.action === 'auth.login_denied'));
 });
 
