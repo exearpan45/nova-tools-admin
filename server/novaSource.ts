@@ -19,6 +19,7 @@ export interface NovaToolItem {
   route?: string;
   url?: string;
   status?: 'active' | 'disabled' | 'archived';
+  visible?: boolean;
   implementation?: string;
   version?: string;
   updated_at?: string;
@@ -375,6 +376,7 @@ export function parseToolsDataTs(source: string): NovaToolItem[] {
         icon: String(raw.icon || 'Wrench'),
         popular: Boolean(raw.popular),
         featured: Boolean(raw.featured),
+        visible: raw.visible !== false,
         isLocal: raw.isLocal !== false,
         requiresServer: Boolean(raw.requiresServer),
         seoTitle: String(raw.seoTitle || ''),
@@ -471,6 +473,7 @@ async function fetchCanonicalRegistry(): Promise<CanonicalRegistry> {
       route: String(raw.route || `/tools/${slug}`),
       url: String(raw.url || ''),
       status: raw.status === 'disabled' || raw.status === 'archived' ? raw.status : 'active',
+      visible: raw.visible !== false,
       implementation: String(raw.implementation || 'available'),
       version: String(raw.version || ''),
       updated_at: String(raw.updated_at || ''),
