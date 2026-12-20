@@ -733,7 +733,21 @@ export function createApiRouter(): Router {
     const customEnd = cleanStr(req.query.endDate, 20);
     const { startDate, endDate } = resolveDateRange(range, customStart, customEnd);
     const data = await queryGa4Analytics(startDate, endDate);
-    res.json({ range, startDate, endDate, ...data });
+    const previousRanges: Record<string, { start: string; end: string }> = {
+      today: { start: 'yesterday', end: 'yesterday' },
+      '7d': { start: '14daysAgo', end: '8daysAgo' },
+      '30d': { start: '60daysAgo', end: '31daysAgo' },
+      '90d': { start: '180daysAgo', end: '91daysAgo' },
+    };
+    const previous = previousRanges[range];
+    const previousData = previous
+      ? await queryGa4Analytics(previous.start, previous.end)
+      : null;
+    res.json({
+      range, startDate, endDate, ...data,
+      previousTotals: previousData?.totals || null,
+      comparisonAvailable: Boolean(previousData?.totals && !previousData.error),
+    });
   });
 
   // 5. Ratings & Feedback Moderation
