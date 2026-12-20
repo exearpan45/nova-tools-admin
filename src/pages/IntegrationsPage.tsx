@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
+import { RefreshCw, CheckCircle2, AlertTriangle, XCircle, ExternalLink } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import type { EnvVarDescriptor, IntegrationState } from '../types/admin';
 
@@ -8,6 +8,9 @@ export const IntegrationsPage: React.FC = () => {
   const [envManifest, setEnvManifest] = useState<EnvVarDescriptor[]>([]);
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
+  const [googleOAuth, setGoogleOAuth] = useState<{ configured: boolean; connected: boolean; connectedAt: string | null; error: string | null }>({ configured: false, connected: false, connectedAt: null, error: null });
+  const [connectingGoogle, setConnectingGoogle] = useState(false);
+  const [oauthNotice] = useState(() => new URLSearchParams(window.location.search).get('google_oauth'));
 
   const load = async (recheck = false) => {
     if (recheck) setChecking(true);
@@ -21,6 +24,12 @@ export const IntegrationsPage: React.FC = () => {
       if (res.envManifest) {
         setEnvManifest(res.envManifest);
       }
+      try {
+        const status = await apiRequest<{ configured: boolean; connected: boolean; connectedAt: string | null; error: string | null }>('/api/google/oauth/status');
+        setGoogleOAuth(status);
+      } catch (error) {
+        setGoogleOAuth((current) => ({ ...current, error: error instanceof Error ? error.message : 'Unable to check Google OAuth status.' }));
+      }
     } finally {
       setLoading(false);
       setChecking(false);
@@ -30,6 +39,17 @@ export const IntegrationsPage: React.FC = () => {
   useEffect(() => {
     load(false);
   }, []);
+
+  const connectGoogle = async () => {
+    setConnectingGoogle(true);
+    try {
+      const result = await apiRequest<{ authorizationUrl: string }>('/api/google/oauth/start', { method: 'POST' });
+      window.location.assign(result.authorizationUrl);
+    } catch (error) {
+      setGoogleOAuth((current) => ({ ...current, error: error instanceof Error ? error.message : 'Unable to start Google authorization.' }));
+      setConnectingGoogle(false);
+    }
+  };
 
   const badgeLabel = (intg: IntegrationState) => {
     if (intg.provider === 'ga4' && intg.status === 'not_configured') {
@@ -73,6 +93,32 @@ export const IntegrationsPage: React.FC = () => {
           <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} /> Run Live Health Check
         </button>
       </div>
+
+      {oauthNotice && (
+        <div className={`rounded-lg border p-3 text-xs ${oauthNotice === 'connected' ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/20 dark:text-emerald-300' : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-300'}`}>
+          {oauthNotice === 'connected' ? 'Google Analytics authorization completed. Run Live Health Check to verify GA4 reporting.' : 'Google Analytics authorization did not complete. Check the configuration and try again.'}
+        </div>
+      )}
+
+      <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#0D1322]">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">NOVA Admin · Direct Google Analytics connection</h2>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+              {googleOAuth.connected
+                ? `Google account authorized${googleOAuth.connectedAt ? ' · ' + new Date(googleOAuth.connectedAt).toLocaleString() : ''}. Refresh tokens are encrypted in Supabase.`
+                : googleOAuth.configured
+                  ? 'OAuth is configured. Authorize the Google account that has Viewer access to the NOVA TOOLS 2 GA4 property.'
+                  : 'OAuth setup is incomplete. Check the Google OAuth client, encryption key, and Supabase server connection.'}
+            </p>
+            {googleOAuth.error && <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">{googleOAuth.error}</p>}
+          </div>
+          <button type="button" onClick={connectGoogle} disabled={!googleOAuth.configured || connectingGoogle}
+            className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+            <ExternalLink className="h-3.5 w-3.5" /> {connectingGoogle ? 'Connecting…' : googleOAuth.connected ? 'Reconnect Google' : 'Connect Google Analytics'}
+          </button>
+        </div>
+      </section>
 
       <section className="rounded-xl border border-indigo-200/70 bg-indigo-50/60 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/15">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -132,7 +178,7 @@ export const IntegrationsPage: React.FC = () => {
                       }
                     >
                       {intg.provider === 'ga4' && intg.status === 'not_configured'
-                        ? 'OpenSEO has the selected GA4 property (NOVA TOOLS 2 · 567373729). NOVA Admin reporting is not active because GA4_PROPERTY_ID and a valid GOOGLE_SERVICE_ACCOUNT_JSON are not configured on this server.'
+                        ? 'OpenSEO has the selected GA4 property (NOVA TOOLS 2 · 567373729). NOVA Admin reporting requires GA4_PROPERTY_ID plus a connected OAuth Google account or a valid service account.'
                         : intg.provider === 'gsc' && intg.status === 'not_configured'
                           ? 'Search Console is connected in OpenSEO. NOVA Admin cannot import Search Console reports until a valid GOOGLE_SERVICE_ACCOUNT_JSON is configured and granted access to the property.'
                           : intg.lastError}
