@@ -33,10 +33,10 @@ export const IntegrationsPage: React.FC = () => {
 
   const badgeLabel = (intg: IntegrationState) => {
     if (intg.provider === 'ga4' && intg.status === 'not_configured') {
-      return { text: 'OpenSEO connected · Admin API missing', icon: AlertTriangle, cls: 'text-amber-500' };
+      return { text: 'OpenSEO connected · Direct API disabled', icon: AlertTriangle, cls: 'text-amber-500' };
     }
     if (intg.provider === 'gsc' && intg.status === 'not_configured') {
-      return { text: 'Admin API auth missing', icon: AlertTriangle, cls: 'text-amber-500' };
+      return { text: 'OpenSEO connected · Direct API disabled', icon: AlertTriangle, cls: 'text-amber-500' };
     }
     if (intg.provider === 'resend' && intg.status === 'partially_connected' && /onboarding@resend\.dev|verified sending domain/i.test(intg.lastError || '')) {
       return { text: 'API connected · test sender', icon: AlertTriangle, cls: 'text-amber-500' };
@@ -77,9 +77,9 @@ export const IntegrationsPage: React.FC = () => {
       <section className="rounded-xl border border-indigo-200/70 bg-indigo-50/60 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/15">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Google connections · OpenSEO</h2>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">External Google connection · OpenSEO</h2>
             <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Search Console and Google Analytics are connected in OpenSEO. The selected GA4 property is NOVA TOOLS 2 (567373729). These external connections are separate from this admin server's direct Google API credentials, so the health cards below distinguish OpenSEO access from direct NOVA Admin API access.
+              Search Console and Google Analytics are connected in OpenSEO. Selected GA4 property: NOVA TOOLS 2 (567373729). This confirms OpenSEO access only; it does not activate NOVA Admin's separate server-side reporting APIs. Each Google card below shows that distinction and the exact missing setup.
             </p>
           </div>
           <span className="shrink-0 rounded-full border border-indigo-200 px-2.5 py-1 text-[10px] font-medium text-indigo-700 dark:border-indigo-800 dark:text-indigo-300">External connection</span>
@@ -123,7 +123,7 @@ export const IntegrationsPage: React.FC = () => {
                     </span>
                   </div>
 
-                  {intg.lastError && (
+                  {(intg.lastError || intg.provider === 'ga4' || intg.provider === 'gsc') && (
                     <div
                       className={
                         isCalmOptional
@@ -131,7 +131,11 @@ export const IntegrationsPage: React.FC = () => {
                           : 'rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 p-3 text-amber-800 dark:text-amber-200'
                       }
                     >
-                      {intg.lastError}
+                      {intg.provider === 'ga4' && intg.status === 'not_configured'
+                        ? 'OpenSEO has the selected GA4 property (NOVA TOOLS 2 · 567373729). NOVA Admin reporting is not active because GA4_PROPERTY_ID and a valid GOOGLE_SERVICE_ACCOUNT_JSON are not configured on this server.'
+                        : intg.provider === 'gsc' && intg.status === 'not_configured'
+                          ? 'Search Console is connected in OpenSEO. NOVA Admin cannot import Search Console reports until a valid GOOGLE_SERVICE_ACCOUNT_JSON is configured and granted access to the property.'
+                          : intg.lastError}
                     </div>
                   )}
 
