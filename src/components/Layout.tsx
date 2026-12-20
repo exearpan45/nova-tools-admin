@@ -33,6 +33,7 @@ import {
   Info,
   UserRound,
   Bug,
+  Rocket,
 } from 'lucide-react';
 import type { AdminSection, NotificationItem, OwnerProfile } from '../types/admin';
 
