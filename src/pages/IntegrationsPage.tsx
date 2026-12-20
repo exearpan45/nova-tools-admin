@@ -79,7 +79,7 @@ export const IntegrationsPage: React.FC = () => {
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Google connections · OpenSEO</h2>
             <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Search Console and Google Analytics are connected and authorized in OpenSEO, separately from this admin server's direct Google API credentials. The health cards below report only the credentials available to NOVA Control Center, so they may say API not configured even when an external OpenSEO connection exists.
+              Search Console is already connected in OpenSEO. Google Analytics still needs its Google account and GA4 property connected there. These external connections are separate from this admin server's direct Google API credentials, so the health cards below report only what NOVA Control Center can access itself.
             </p>
           </div>
           <span className="shrink-0 rounded-full border border-indigo-200 px-2.5 py-1 text-[10px] font-medium text-indigo-700 dark:border-indigo-800 dark:text-indigo-300">External connection</span>
