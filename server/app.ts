@@ -4,6 +4,7 @@ import { createApiRouter } from './routes/admin.ts';
 import { getDb } from './db.ts';
 import { createOperationsRouter } from './routes/operations.ts';
 import { createDeploymentRouter } from './routes/deployments.ts';
+import { createGoogleOAuthRouter } from './googleOAuth.ts';
 
 export function createApp() {
   getDb();
@@ -22,6 +23,7 @@ export function createApp() {
     next();
   });
 
+  app.use('/api/google/oauth', createGoogleOAuthRouter());
   app.use('/api', createApiRouter());
   app.use('/api', createOperationsRouter());
   app.use('/api/admin/deployments', createDeploymentRouter());
