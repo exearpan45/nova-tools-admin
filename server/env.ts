@@ -110,7 +110,7 @@ export function getGa4Config(): Ga4ConfigState {
       enabled: false,
       propertyId,
       serviceAccount,
-      message: !propertyId ? 'GA4_PROPERTY_ID is missing' : 'Google Analytics OAuth or service-account credentials are not configured',
+      message: !propertyId ? 'Google Analytics not configured' : 'Google Analytics OAuth or service-account credentials are not configured',
     };
   }
 
