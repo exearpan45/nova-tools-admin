@@ -279,6 +279,21 @@ export const AnalyticsPage: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1322]">
+                <h3 className="mb-4 text-sm font-semibold">Top countries</h3>
+                <HorizontalBarChart rows={(data.countries || []).map((item) => ({ label: item.country, value: item.sessions, sublabel: `${item.users.toLocaleString()} users` }))} valueSuffix=" sessions" emptyText="No country data available." />
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1322]">
+                <h3 className="mb-4 text-sm font-semibold">Top landing pages</h3>
+                <HorizontalBarChart rows={(data.landingPages || []).map((item) => ({ label: item.path, value: item.sessions, sublabel: `${item.activeUsers.toLocaleString()} users · ${(item.bounceRate * 100).toFixed(1)}% bounce` }))} valueSuffix=" sessions" emptyText="No landing-page data available." />
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1322] lg:col-span-2">
+                <h3 className="mb-4 text-sm font-semibold">Most-used events</h3>
+                <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="text-slate-500"><tr><th className="py-2">Event name</th><th className="py-2 text-right">Event count</th><th className="py-2 text-right">Users</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{(data.events || []).map((item) => <tr key={item.name}><td className="py-2">{item.name}</td><td className="py-2 text-right font-mono tabular-nums">{item.count.toLocaleString()}</td><td className="py-2 text-right font-mono tabular-nums">{item.users.toLocaleString()}</td></tr>)}</tbody></table>{!data.events?.length && <p className="py-3 text-xs text-slate-500">No event data available.</p>}</div>
+              </div>
+            </div>
           </>
         )}
       </section>
