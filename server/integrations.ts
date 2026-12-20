@@ -567,60 +567,26 @@ export async function queryGa4Analytics(startDate: string, endDate: string) {
     const endpoint = `https://analyticsdata.googleapis.com/v1beta/properties/${encodeURIComponent(propId)}:runReport`;
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
-    const [summaryResp, dailyResp, pagesResp, devicesResp, sourcesResp] = await Promise.all([
-      fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          dateRanges: [{ startDate, endDate }],
-          metrics: [
-            { name: 'totalUsers' },
-            { name: 'activeUsers' },
-            { name: 'sessions' },
-            { name: 'screenPageViews' },
-            { name: 'engagementRate' },
-          ],
-        }),
+    const report = (dimensions: string[], metrics: string[], limit = 20, orderBys?: unknown[]) => fetch(endpoint, {
+      method: 'POST', headers,
+      body: JSON.stringify({
+        dateRanges: [{ startDate, endDate }],
+        ...(dimensions.length ? { dimensions: dimensions.map((name) => ({ name })) } : {}),
+        metrics: metrics.map((name) => ({ name })),
+        limit,
+        ...(orderBys ? { orderBys } : {}),
       }),
-      fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          dateRanges: [{ startDate, endDate }],
-          dimensions: [{ name: 'date' }],
-          metrics: [{ name: 'activeUsers' }, { name: 'screenPageViews' }, { name: 'sessions' }],
-          orderBys: [{ dimension: { dimensionName: 'date' } }],
-        }),
-      }),
-      fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          dateRanges: [{ startDate, endDate }],
-          dimensions: [{ name: 'pagePath' }],
-          metrics: [{ name: 'screenPageViews' }, { name: 'activeUsers' }],
-          limit: 15,
-        }),
-      }),
-      fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          dateRanges: [{ startDate, endDate }],
-          dimensions: [{ name: 'deviceCategory' }],
-          metrics: [{ name: 'sessions' }],
-        }),
-      }),
-      fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          dateRanges: [{ startDate, endDate }],
-          dimensions: [{ name: 'sessionDefaultChannelGroup' }],
-          metrics: [{ name: 'sessions' }],
-          limit: 8,
-        }),
-      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    const [summaryResp, dailyResp, pagesResp, devicesResp, sourcesResp, countriesResp, eventsResp, landingResp] = await Promise.all([
+      report([], ['totalUsers', 'activeUsers', 'sessions', 'screenPageViews', 'engagementRate'], 1),
+      report(['date'], ['activeUsers', 'screenPageViews', 'sessions'], 90, [{ dimension: { dimensionName: 'date' } }]),
+      report(['pagePath'], ['screenPageViews', 'activeUsers'], 20),
+      report(['deviceCategory'], ['sessions'], 10),
+      report(['sessionDefaultChannelGroup'], ['sessions'], 10),
+      report(['country'], ['sessions', 'totalUsers'], 20),
+      report(['eventName'], ['eventCount', 'totalUsers'], 20),
+      report(['landingPagePlusQueryString'], ['sessions', 'activeUsers', 'bounceRate'], 20),
     ]);
 
     if (!summaryResp.ok) {
@@ -645,9 +611,10 @@ export async function queryGa4Analytics(startDate: string, endDate: string) {
     const devices = (await devicesResp.json()) as {
       rows?: Array<{ dimensionValues: Array<{ value: string }>; metricValues: Array<{ value: string }> }>;
     };
-    const sources = (await sourcesResp.json()) as {
-      rows?: Array<{ dimensionValues: Array<{ value: string }>; metricValues: Array<{ value: string }> }>;
-    };
+    const sources = (await sourcesResp.json()) as { rows?: Array<{ dimensionValues: Array<{ value: string }>; metricValues: Array<{ value: string }> }> };
+    const countries = (await countriesResp.json()) as { rows?: Array<{ dimensionValues: Array<{ value: string }>; metricValues: Array<{ value: string }> }> };
+    const events = (await eventsResp.json()) as { rows?: Array<{ dimensionValues: Array<{ value: string }>; metricValues: Array<{ value: string }> }> };
+    const landing = (await landingResp.json()) as { rows?: Array<{ dimensionValues: Array<{ value: string }>; metricValues: Array<{ value: string }> }> };
 
     const m = summary.rows?.[0]?.metricValues || [];
     return {
@@ -680,6 +647,22 @@ export async function queryGa4Analytics(startDate: string, endDate: string) {
       sources: (sources.rows || []).map((r) => ({
         channel: r.dimensionValues[0]?.value || 'Direct',
         sessions: Number(r.metricValues[0]?.value || 0),
+      })),
+      countries: (countries.rows || []).map((r) => ({
+        country: r.dimensionValues[0]?.value || 'Unknown',
+        sessions: Number(r.metricValues[0]?.value || 0),
+        users: Number(r.metricValues[1]?.value || 0),
+      })),
+      events: (events.rows || []).map((r) => ({
+        name: r.dimensionValues[0]?.value || 'unknown',
+        count: Number(r.metricValues[0]?.value || 0),
+        users: Number(r.metricValues[1]?.value || 0),
+      })),
+      landingPages: (landing.rows || []).map((r) => ({
+        path: r.dimensionValues[0]?.value || '/',
+        sessions: Number(r.metricValues[0]?.value || 0),
+        activeUsers: Number(r.metricValues[1]?.value || 0),
+        bounceRate: Number(r.metricValues[2]?.value || 0),
       })),
       error: null,
     };
