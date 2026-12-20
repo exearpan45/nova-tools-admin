@@ -1759,6 +1759,37 @@ export function createApiRouter(): Router {
     res.json({ integrations, envManifest: getEnvironmentManifest() });
   });
 
+  // Browser runtime error intake. Owner-authenticated; diagnostic payloads are bounded and scrubbed.
+  admin.post('/client-errors', async (req: Request, res: Response) => {
+    const name = cleanStr(req.body?.name, 100).replace(/[<>]/g, '');
+    const message = cleanStr(req.body?.message, 700).replace(/[<>]/g, '');
+    const stack = cleanStr(req.body?.stack, 1400)
+      .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [redacted]')
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
+      .replace(/([?&](?:token|key|secret|password)=)[^&\s]+/gi, '$1[redacted]')
+      .replace(/[<>]/g, '');
+    const page = cleanStr(req.body?.page, 180).split('?')[0].split('#')[0];
+    if (!message) { res.status(400).json({ error: 'A non-empty error message is required.' }); return; }
+    const title = 'Browser runtime error' + (name ? ': ' + name : '');
+    const detail = [message, page ? 'Page: ' + page : '', stack ? 'Stack (scrubbed): ' + stack : ''].filter(Boolean).join('\n');
+    try {
+      const id = crypto.randomUUID();
+      const now = new Date().toISOString();
+      if (isSupabaseServerConfigured()) {
+        await supabaseJson('/rest/v1/admin_notifications', {
+          method: 'POST', headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify([{ id, title, message: detail.slice(0, 2200), severity: 'error', related_type: 'feature_error', related_id: null, status: 'unread', created_at: now }]),
+        });
+      } else {
+        createNotification({ title, message: detail.slice(0, 2200), severity: 'error', relatedType: 'feature_error' });
+      }
+      recordAuditLog({ actorId: req.owner!.email, action: 'monitoring.browser_error', targetType: 'runtime_error', targetId: id, result: 'success', metadata: { name: name.slice(0, 80), page } });
+      res.status(201).json({ ok: true, id });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to record browser error.' });
+    }
+  });
+
   // 13. Notifications
   admin.get('/notifications', async (req: Request, res: Response) => {
     const status = cleanStr(req.query.status, 20);
