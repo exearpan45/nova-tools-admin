@@ -213,6 +213,7 @@ export const SeoPage: React.FC = () => {
     (gsc?.devices || []).forEach((item) => rows.push({ section: 'device', device: item.device, clicks: item.clicks, impressions: item.impressions, ctr: item.ctr, position: item.position }));
     (gsc?.countries || []).forEach((item) => rows.push({ section: 'country', country: item.country, clicks: item.clicks, impressions: item.impressions, ctr: item.ctr, position: item.position }));
     (data.pageReports || []).forEach((item) => rows.push({ section: 'technical_seo', slug: item.slug, title: item.seoTitle, titleLength: item.titleLength, descriptionLength: item.descriptionLength, inSitemap: item.inSitemap, hasFaqs: item.hasFaqs }));
+    (monitoring?.issues || []).forEach((item) => rows.push({ section: 'seo_issue', id: item.id, page: item.page, url: item.url, severity: item.severity, category: item.category, issue: item.issue, why: item.why, recommendation: item.recommendation, source: item.source }));
     exportCsv(`nova-search-console-${range}.csv`, rows);
   };
 
