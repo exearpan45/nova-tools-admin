@@ -191,6 +191,35 @@ function metadataCounts(row: AuditRow | null): string {
     ' · Info: ' + String(raw.infoCount ?? 'unknown');
 }
 
+
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function renderReportHtml(sections: string[], siteUrl: string, reportDate: string): string {
+  const heading = /^(GOOGLE ANALYTICS 4|GOOGLE SEARCH CONSOLE \/ SEO PERFORMANCE|BUGS, CRASHES & ADMIN ERRORS \(last 7 days\)|PUBLIC WEBSITE AVAILABILITY|DEPLOYMENT STATUS)$/;
+  const groups: Array<{ title: string; lines: string[] }> = [];
+  let current: { title: string; lines: string[] } = { title: 'REPORT OVERVIEW', lines: [] };
+  for (const line of sections.slice(1)) {
+    if (heading.test(line)) {
+      if (current.lines.length || current.title !== 'REPORT OVERVIEW') groups.push(current);
+      current = { title: line, lines: [] };
+    } else if (line.trim()) current.lines.push(line);
+  }
+  if (current.lines.length) groups.push(current);
+  const cards = groups.map((group) => {
+    const rows = group.lines.map((line) => {
+      const safe = escapeHtml(line);
+      const isIssue = /\b(ISSUE|ERROR|CRITICAL|WARNING|FAILED|UNAVAILABLE)\b/i.test(line);
+      const isPass = /^PASS\b/i.test(line);
+      const color = isIssue ? '#fca5a5' : isPass ? '#86efac' : '#cbd5e1';
+      return '<tr><td style="padding-top:7px;padding-bottom:7px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.65;color:' + color + ';border-bottom:1px solid #263247;">' + safe + '</td></tr>';
+    }).join('');
+    return '<tr><td style="padding-top:10px;padding-bottom:10px;"><table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#111c30;border:1px solid #263247;border-radius:12px;"><tr><td style="padding:15px 16px 5px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;font-weight:bold;letter-spacing:1px;color:#a5b4fc;">' + escapeHtml(group.title) + '</td></tr><tr><td style="padding-left:16px;padding-right:16px;padding-bottom:12px;"><table width="100%" cellpadding="0" cellspacing="0" border="0">' + rows + '</table></td></tr></table></td></tr>';
+  }).join('');
+  return '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="X-UA-Compatible" content="IE=edge"></head><body style="margin:0;padding:0;background-color:#080d18;"><table width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#080d18" style="background-color:#080d18;"><tr><td align="center" style="padding:24px 12px;"><table width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:620px;"><tr><td style="padding:24px 22px;background-color:#111c30;border:1px solid #263247;border-radius:16px 16px 0 0;"><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.5;font-weight:bold;letter-spacing:2px;color:#a5b4fc;">NOVA TOOLS · OPERATIONS BRIEF</p><h1 style="margin:10px 0 7px;font-family:Arial,Helvetica,sans-serif;font-size:25px;line-height:1.25;color:#f8fafc;">Daily Website Intelligence</h1><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#cbd5e1;">' + escapeHtml(reportDate) + ' · Prepared automatically by NOVA Admin</p><p style="margin:17px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#94a3b8;">Website: <a href="' + escapeHtml(siteUrl) + '" style="color:#a5b4fc;text-decoration:none;">' + escapeHtml(siteUrl) + '</a></p></td></tr>' + cards + '<tr><td style="padding:18px 4px 8px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.7;color:#94a3b8;">This report reflects data available from connected sources at generation time. Unavailable sources are identified explicitly and are not treated as zero.</td></tr><tr><td style="padding:16px 4px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#64748b;">NOVA Tools · Daily Website Intelligence<br><a href="https://nova-tools-admin.vercel.app/" style="color:#a5b4fc;text-decoration:none;">Open NOVA Admin</a></td></tr></table></td></tr></table></body></html>';
+}
+
 export async function sendDailyWebsiteReport(ownerEmail: string, manual = false): Promise<{ ok: boolean; skipped?: boolean; message: string; sentAt?: string }> {
   const settings = await readSetting(ownerEmail);
   if (!manual && !settings.enabled) return { ok: true, skipped: true, message: 'Daily report delivery is disabled.' };
