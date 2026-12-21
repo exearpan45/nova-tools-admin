@@ -15,6 +15,11 @@ interface SeoMonitoringIssue {
   id: string; url: string; page: string; severity: 'critical' | 'warning' | 'info';
   category: string; issue: string; why: string; recommendation: string; source: string;
 }
+interface SeoHttpCheckResult {
+  checkedAt: string; checked: number; failed: number; passed: number;
+  results: Array<{ url: string; status: number | null; ok: boolean; durationMs: number; finalUrl: string; issue: string | null }>;
+  limitations: string[];
+}
 interface SeoMonitoringHistoryItem { id: string; auditedAt: string; createdAt: string; issueIds: string[]; issueCount: number; pagesInRegistry: number; }
 interface SeoMonitoringResponse {
   auditedAt: string; publicUrl: string; sourceFetchedAt: string; sourceSha: string | null;
@@ -101,6 +106,9 @@ export const SeoPage: React.FC = () => {
   const [monitoringError, setMonitoringError] = useState<string | null>(null);
   const [issueFilter, setIssueFilter] = useState<'all' | 'critical' | 'warning' | 'info'>('all');
   const [monitoringHistory, setMonitoringHistory] = useState<SeoMonitoringHistoryItem[]>([]);
+  const [httpChecks, setHttpChecks] = useState<SeoHttpCheckResult | null>(null);
+  const [httpLoading, setHttpLoading] = useState(false);
+  const [httpError, setHttpError] = useState<string | null>(null);
 
 
 
@@ -168,6 +176,12 @@ export const SeoPage: React.FC = () => {
       await loadMonitoringHistory();
     } catch (err) { setMonitoringError(err instanceof Error ? err.message : 'SEO monitoring scan failed.'); }
     finally { setMonitoringLoading(false); }
+  };
+  const runHttpChecks = async () => {
+    setHttpLoading(true); setHttpError(null);
+    try { setHttpChecks(await apiRequest<SeoHttpCheckResult>('/api/admin/seo/monitoring/http-check')); }
+    catch (err) { setHttpError(err instanceof Error ? err.message : 'Live URL checks failed.'); }
+    finally { setHttpLoading(false); }
   };
   const visibleIssues = (monitoring?.issues || []).filter((item) => issueFilter === 'all' || item.severity === issueFilter);
   const previousIssueIds = new Set(monitoringHistory[0]?.issueIds || []);
@@ -319,7 +333,14 @@ export const SeoPage: React.FC = () => {
               {monitoringHistory.length > 0 && <p className="mt-3 text-[10px] text-slate-500">Previous baseline: {new Date(monitoringHistory[0].createdAt).toLocaleString()} · {monitoringHistory[0].issueCount} issue IDs captured. “No longer detected” means the current scan did not return that signal; it is not a manual resolution confirmation.</p>}
               {!monitoringHistory.length && <p className="mt-3 text-[10px] text-slate-500">Run the scan again after the initial baseline to compare changes.</p>}
             </article>
-<article className={panel}><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Detected page issues</h3><p className="mt-1 text-[10px] text-slate-500">Last scan: {new Date(monitoring.auditedAt).toLocaleString()} · grouped by page and issue.</p></div>
+<article className={panel}>
+              <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Live URL availability · 4.0</h3><p className="mt-1 text-[10px] text-slate-500">Checks real HTTP responses for up to 20 sitemap URLs and identifies pages returning errors or timing out.</p></div><button type="button" onClick={() => void runHttpChecks()} disabled={httpLoading} className="inline-flex h-9 items-center gap-2 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white disabled:opacity-60"><RefreshCw className={httpLoading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"}/>{httpLoading ? "Checking URLs…" : "Check live URLs"}</button></div>
+              {httpError && <div role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/20 dark:text-rose-300">{httpError}</div>}
+              {httpChecks && <><div className="mt-3 grid grid-cols-3 gap-2"><div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Checked</p><p className="mt-1 font-mono text-xl font-semibold">{httpChecks.checked}</p></div><div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Passed</p><p className="mt-1 font-mono text-xl font-semibold text-emerald-500">{httpChecks.passed}</p></div><div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Failed</p><p className="mt-1 font-mono text-xl font-semibold text-rose-500">{httpChecks.failed}</p></div></div>
+                <div className="mt-3 space-y-2">{httpChecks.results.map((item)=><div key={item.url} className="flex min-w-0 flex-col gap-1 rounded-lg border border-slate-200 p-3 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800"><div className="min-w-0"><a href={item.url} target="_blank" rel="noreferrer" className="block break-all text-[10px] text-indigo-500 hover:underline">{item.url}</a><p className="mt-1 text-[10px] text-slate-500">{item.issue || "HTTP response received"} · {item.durationMs} ms</p></div><span className={item.ok ? "shrink-0 text-[10px] font-semibold text-emerald-500" : "shrink-0 text-[10px] font-semibold text-rose-500"}>{item.status ? `HTTP ${item.status}` : "NO RESPONSE"} · {item.ok ? "PASS" : "FAIL"}</span></div>)}</div>
+                <div className="mt-3 rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] font-semibold text-slate-500">HTTP check scope</p><ul className="mt-1 list-inside list-disc space-y-1 text-[10px] leading-relaxed text-slate-500">{httpChecks.limitations.map((item)=><li key={item}>{item}</li>)}</ul><p className="mt-2 text-[9px] text-slate-400">Checked {new Date(httpChecks.checkedAt).toLocaleString()}.</p></div></>}
+            </article>
+            <article className={panel}><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Detected page issues</h3><p className="mt-1 text-[10px] text-slate-500">Last scan: {new Date(monitoring.auditedAt).toLocaleString()} · grouped by page and issue.</p></div>
               <div className="flex flex-wrap gap-1">{(["all","critical","warning","info"] as const).map((value)=><button key={value} type="button" onClick={()=>setIssueFilter(value)} aria-pressed={issueFilter===value} className={issueFilter===value ? "rounded-md bg-indigo-600 px-2.5 py-1.5 text-[10px] font-semibold text-white" : "rounded-md border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-500 dark:border-slate-700"}>{value==="all"?"All":value.charAt(0).toUpperCase()+value.slice(1)}</button>)}</div></div>
               <div className="mt-3 space-y-2">{visibleIssues.slice(0,150).map((item)=><div key={item.id} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
                 <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p className="text-xs font-semibold">{item.page}</p><a href={item.url} target="_blank" rel="noreferrer" className="mt-1 block break-all text-[10px] text-indigo-500 hover:underline">{item.url}</a></div><span className={item.severity==="critical" ? "shrink-0 rounded-full bg-rose-500/10 px-2 py-1 text-[10px] font-semibold text-rose-500" : item.severity==="warning" ? "shrink-0 rounded-full bg-amber-500/10 px-2 py-1 text-[10px] font-semibold text-amber-500" : "shrink-0 rounded-full bg-indigo-500/10 px-2 py-1 text-[10px] font-semibold text-indigo-400"}>{item.severity.toUpperCase()}</span></div>

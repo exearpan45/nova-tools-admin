@@ -1582,6 +1582,53 @@ export function createApiRouter(): Router {
     }
   });
 
+  // SEO Monitoring 4.0: bounded live HTTP checks for the first 20 sitemap URLs.
+  admin.get('/seo/monitoring/http-check', async (_req: Request, res: Response) => {
+    try {
+      const snapshot = await getNovaSourceSnapshot(false);
+      const origin = new URL(snapshot.publicUrl).origin;
+      const urls = [...new Set(snapshot.sitemapUrls)].filter((value) => {
+        try { return new URL(value).origin === origin && new URL(value).protocol === 'https:'; }
+        catch { return false; }
+      }).slice(0, 20);
+      const results = await Promise.all(urls.map(async (url) => {
+        const started = Date.now();
+        try {
+          const response = await fetch(url, {
+            method: 'GET',
+            redirect: 'follow',
+            signal: AbortSignal.timeout(4500),
+            headers: { 'User-Agent': 'NOVA-SEO-Monitor/4.0' },
+          });
+          const finalUrl = response.url;
+          const redirectedOffsite = Boolean(finalUrl && new URL(finalUrl).origin !== origin);
+          return {
+            url,
+            status: response.status,
+            ok: response.ok && !redirectedOffsite,
+            durationMs: Date.now() - started,
+            finalUrl: finalUrl || url,
+            issue: redirectedOffsite ? 'Redirected outside the NOVA website' : response.ok ? null : `HTTP ${response.status} ${response.statusText}`,
+          };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Request failed';
+          return { url, status: null, ok: false, durationMs: Date.now() - started, finalUrl: url, issue: /timeout|abort/i.test(message) ? 'Request timed out after 4.5 seconds' : message.slice(0, 180) };
+        }
+      }));
+      const failed = results.filter((item) => !item.ok);
+      res.json({
+        checkedAt: new Date().toISOString(),
+        checked: results.length,
+        failed: failed.length,
+        passed: results.length - failed.length,
+        results,
+        limitations: ['This is a bounded live HTTP sample of up to 20 sitemap URLs, not a complete crawl of every page.', 'A successful HTTP response does not prove that Google has indexed the page or that client-rendered content is correct.', 'Checks use GET requests and follow redirects; external-host redirects are reported as failures.'],
+      });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Live HTTP checks failed.' });
+    }
+  });
+
   admin.post('/seo/monitoring/run', async (req: Request, res: Response) => {
     try {
       const snapshot = await getNovaSourceSnapshot(true);
