@@ -300,6 +300,7 @@ export async function sendDailyWebsiteReport(ownerEmail: string, manual = false)
     to: settings.recipient,
     subject: 'NOVA Daily Website Report — ' + dateInIndia(1),
     text: sections.join('\n'),
+    html: renderReportHtml(sections, siteUrl, dateInIndia(1)),
   });
   if (!result.ok) {
     const failed = { ...settings, lastSentStatus: 'failed' as const, lastSentError: result.error };
