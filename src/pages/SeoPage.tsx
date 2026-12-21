@@ -48,25 +48,27 @@ export const SeoPage: React.FC = () => {
   const [range, setRange] = useState<Range>('30d');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
+  const [appliedCustomStart, setAppliedCustomStart] = useState('');
+  const [appliedCustomEnd, setAppliedCustomEnd] = useState('');
   const [activeTable, setActiveTable] = useState<'queries' | 'pages'>('queries');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
     try {
-      if (range === 'custom' && (!customStart || !customEnd || customStart > customEnd)) {
+      if (range === 'custom' && (!appliedCustomStart || !appliedCustomEnd || appliedCustomStart > appliedCustomEnd)) {
         setError('Choose a valid custom date range. The start date must not be after the end date.');
         setLoading(false);
         return;
       }
       const params = new URLSearchParams({ range });
-      if (range === 'custom') { params.set('startDate', customStart); params.set('endDate', customEnd); }
+      if (range === 'custom') { params.set('startDate', appliedCustomStart); params.set('endDate', appliedCustomEnd); }
       const result = await apiRequest<SeoResponse>(`/api/admin/seo?${params.toString()}`);
       setData(result);
       if (result.searchConsole?.error) setError(result.searchConsole.error);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load SEO diagnostics.');
     } finally { setLoading(false); }
-  }, [range, customStart, customEnd]);
+  }, [range, appliedCustomStart, appliedCustomEnd]);
   useEffect(() => { void load(); }, [load]);
 
   const gsc = data?.searchConsole;
@@ -105,7 +107,7 @@ export const SeoPage: React.FC = () => {
         <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h1 className="text-xl font-semibold tracking-tight">SEO & Search Console</h1><span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${searchReady ? 'bg-emerald-500/10 text-emerald-500' : 'bg-amber-500/10 text-amber-500'}`}>{searchReady ? 'SEARCH CONSOLE CONNECTED' : 'SEARCH DATA UNAVAILABLE'}</span></div><p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500 dark:text-slate-400">Google organic search performance, keyword visibility, page discovery and technical SEO diagnostics for NOVA Tools.</p><p className="mt-1 break-all text-[11px] text-slate-400">Property: {gsc?.siteUrl || data?.publicUrl || 'Not detected'}</p></div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-[#0D1322]">{ranges.map((item) => <button key={item} type="button" onClick={() => setRange(item)} aria-pressed={range === item} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${range === item ? 'bg-white text-slate-900 shadow-sm dark:bg-indigo-600 dark:text-white' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'}`}>{item.toUpperCase()}</button>)}<button type="button" onClick={() => setRange('custom')} aria-pressed={range === 'custom'} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${range === 'custom' ? 'bg-white text-slate-900 shadow-sm dark:bg-indigo-600 dark:text-white' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'}`}>CUSTOM</button></div>
-          {range === 'custom' && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-800"><label className="text-[10px] text-slate-500">From <input type="date" value={customStart} onChange={(event) => setCustomStart(event.target.value)} className="ml-1 h-8 rounded-md border border-slate-200 bg-transparent px-2 text-xs dark:border-slate-700"/></label><label className="text-[10px] text-slate-500">To <input type="date" value={customEnd} onChange={(event) => setCustomEnd(event.target.value)} className="ml-1 h-8 rounded-md border border-slate-200 bg-transparent px-2 text-xs dark:border-slate-700"/></label><button type="button" onClick={() => void load()} disabled={loading || !customStart || !customEnd || customStart > customEnd} className="h-8 rounded-md bg-indigo-600 px-3 text-xs font-semibold text-white disabled:opacity-50">Apply</button></div>}
+          {range === 'custom' && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-800"><label className="text-[10px] text-slate-500">From <input type="date" value={customStart} onChange={(event) => setCustomStart(event.target.value)} className="ml-1 h-8 rounded-md border border-slate-200 bg-transparent px-2 text-xs dark:border-slate-700"/></label><label className="text-[10px] text-slate-500">To <input type="date" value={customEnd} onChange={(event) => setCustomEnd(event.target.value)} className="ml-1 h-8 rounded-md border border-slate-200 bg-transparent px-2 text-xs dark:border-slate-700"/></label><button type="button" onClick={() => { setAppliedCustomStart(customStart); setAppliedCustomEnd(customEnd); }} disabled={loading || !customStart || !customEnd || customStart > customEnd} className="h-8 rounded-md bg-indigo-600 px-3 text-xs font-semibold text-white disabled:opacity-50">Apply</button></div>}
           {data && <button type="button" onClick={exportAll} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium dark:border-slate-800 dark:bg-[#0D1322]"><Download className="h-3.5 w-3.5"/> Export CSV</button>}
           <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium disabled:opacity-60 dark:border-slate-800 dark:bg-[#0D1322]"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}/> Refresh</button>
         </div>
@@ -115,7 +117,7 @@ export const SeoPage: React.FC = () => {
       {!data && loading && <div className={panel}><div className="h-4 w-44 animate-pulse rounded bg-slate-200 dark:bg-slate-800"/><div className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-4">{[1,2,3,4].map((n)=><div key={n} className="h-24 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-800/60"/>)}</div></div>}
       {data && <>
         <section className="space-y-3">
-          <div className="flex flex-wrap items-end justify-between gap-2"><div><h2 className="text-sm font-semibold">Search performance</h2><p className="mt-1 text-[11px] text-slate-500">{range === 'custom' ? `${customStart} to ${customEnd}` : `Last ${range}`} · Google reporting can be delayed by a few days</p></div><span className="text-[10px] text-slate-400">Source: Google Search Console API</span></div>
+          <div className="flex flex-wrap items-end justify-between gap-2"><div><h2 className="text-sm font-semibold">Search performance</h2><p className="mt-1 text-[11px] text-slate-500">{range === 'custom' ? (appliedCustomStart && appliedCustomEnd ? `${appliedCustomStart} to ${appliedCustomEnd}` : 'Choose a date range and apply') : `Last ${range}`} · Google reporting can be delayed by a few days</p></div><span className="text-[10px] text-slate-400">Source: Google Search Console API</span></div>
           {searchReady ? <>
             {!!gsc?.reportWarnings?.length && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200"><p className="font-semibold">Some optional reports could not be loaded</p><ul className="mt-1 list-inside list-disc">{gsc.reportWarnings.map((warning)=><li key={warning} className="break-words">{warning}</li>)}</ul></div>}
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{metrics.map(({label,value,icon:Icon,hint})=><article key={label} className={panel}><div className="flex items-center justify-between gap-2 text-xs text-slate-500"><span>{label}</span><Icon className="h-4 w-4 shrink-0 text-indigo-400"/></div><div className="mt-3 font-mono text-2xl font-semibold tabular-nums">{value}</div><p className="mt-1 text-[10px] text-slate-400">{hint}</p></article>)}</div>
