@@ -759,6 +759,69 @@ export async function querySearchConsole(startDate: string, endDate: string) {
   }
 }
 
+export async function inspectSearchConsoleUrl(inspectionUrl: string) {
+  const account = parseGoogleServiceAccount();
+  const oauthStatus = await getGoogleOAuthConnectionStatus();
+  const siteUrl = (process.env.GSC_SITE_URL || 'https://nova-tools-dun.vercel.app/').trim();
+  if (!oauthStatus.connected && (!account.configured || !account.valid)) {
+    throw new Error(oauthStatus.configured
+      ? 'Reconnect Google OAuth and approve Search Console read-only access.'
+      : (account.error || 'Google Search Console authentication is not configured.'));
+  }
+
+  let target: URL;
+  try { target = new URL(inspectionUrl); }
+  catch { throw new Error('Enter a valid absolute page URL.'); }
+  if (target.protocol !== 'https:') throw new Error('Only HTTPS page URLs can be inspected.');
+  if (siteUrl.startsWith('sc-domain:')) {
+    const propertyHost = siteUrl.slice('sc-domain:'.length).toLowerCase();
+    if (target.hostname.toLowerCase() !== propertyHost && !target.hostname.toLowerCase().endsWith('.' + propertyHost)) {
+      throw new Error('The URL does not belong to the configured Search Console domain property.');
+    }
+  } else {
+    let property: URL;
+    try { property = new URL(siteUrl); }
+    catch { throw new Error('GSC_SITE_URL is not a valid Search Console property URL.'); }
+    const propertyPath = property.pathname.endsWith('/') ? property.pathname : property.pathname + '/';
+    if (target.origin !== property.origin || !(target.pathname === property.pathname.replace(/\/$/, '') || target.pathname.startsWith(propertyPath))) {
+      throw new Error('The URL does not belong to the configured Search Console URL-prefix property.');
+    }
+  }
+
+  const token = await getGoogleAccessToken(['https://www.googleapis.com/auth/webmasters.readonly']);
+  const response = await fetch('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ inspectionUrl: target.href, siteUrl, languageCode: 'en-US' }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`Google URL Inspection API returned HTTP ${response.status}${detail ? `: ${detail.slice(0, 240)}` : ''}`);
+  }
+  const payload = await response.json() as {
+    inspectionResult?: {
+      inspectionResultLink?: string;
+      indexStatusResult?: {
+        verdict?: string; coverageState?: string; robotsTxtState?: string; indexingState?: string;
+        lastCrawlTime?: string; pageFetchState?: string; googleCanonical?: string;
+        userCanonical?: string; sitemap?: string[]; referringUrls?: string[];
+      };
+      mobileUsabilityResult?: { verdict?: string; issues?: Array<{ issueType?: string; severity?: string }> };
+    };
+  };
+  const result = payload.inspectionResult;
+  if (!result) throw new Error('Google returned no URL inspection result for this page.');
+  return {
+    inspectedUrl: target.href,
+    siteUrl,
+    inspectionResultLink: result.inspectionResultLink || null,
+    indexStatus: result.indexStatusResult || null,
+    mobileUsability: result.mobileUsabilityResult || null,
+    inspectedAt: new Date().toISOString(),
+  };
+}
+
 export async function commitToNovaGitHub(params: {
   filePath: string;
   content: string;
