@@ -34,6 +34,7 @@ import {
   UserRound,
   Bug,
   Rocket,
+  Mail,
 } from 'lucide-react';
 import type { AdminSection, NotificationItem, OwnerProfile } from '../types/admin';
 
