@@ -1546,9 +1546,42 @@ export function createApiRouter(): Router {
     }
   });
 
+  admin.get('/seo/audit-history', (_req: Request, res: Response) => {
+    try {
+      const rows = getDb().prepare(
+        "SELECT id, actor_id, action, target_id, result, safe_metadata, created_at FROM admin_audit_logs WHERE action = ? ORDER BY created_at DESC LIMIT 30"
+      ).all('seo.public_audit') as Array<{
+        id: string; actor_id: string; action: string; target_id: string; result: string; safe_metadata: string; created_at: string;
+      }>;
+      res.json({ items: rows.map((row) => ({
+        id: row.id,
+        actor: row.actor_id,
+        auditedAt: row.target_id,
+        result: row.result,
+        metadata: parseStoredJson(row.safe_metadata, {}),
+        createdAt: row.created_at,
+      })) });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Could not load SEO audit history.' });
+    }
+  });
+
   // 9. Full Public Website Audit
-  admin.get('/audit-public', async (_req: Request, res: Response) => {
+  admin.get('/audit-public', async (req: Request, res: Response) => {
     const audit = await runPublicWebsiteAudit();
+    const auditId = audit.auditedAt;
+    const result = audit.summary.critical > 0 ? 'failed' : 'success';
+    recordAuditLog({
+      actorId: req.owner?.email || 'admin',
+      action: 'seo.public_audit',
+      targetType: 'seo_audit',
+      targetId: auditId,
+      result,
+      metadata: { ...audit.summary, httpStatus: audit.httpStatus, findings: audit.findings.length },
+    });
+    void writeAdminAudit(req.owner?.email || 'admin', 'seo.public_audit', 'seo_audit', auditId, {
+      ...audit.summary, httpStatus: audit.httpStatus, findings: audit.findings.length,
+    }).catch(() => undefined);
     res.json(audit);
   });
 
