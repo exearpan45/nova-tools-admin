@@ -43,6 +43,7 @@ import {
   syncCmsPublicationOnNovaGitHub,
   queryGa4Analytics,
   querySearchConsole,
+  inspectSearchConsoleUrl,
   sendResendEmail,
 } from '../integrations.ts';
 import { getEnvironmentManifest } from '../env.ts';
@@ -1527,6 +1528,22 @@ export function createApiRouter(): Router {
       sourceSha: snapshot.sourceSha,
       rangeEnd: searchEndDate,
     });
+  });
+
+  admin.post('/seo/inspect-url', async (req: Request, res: Response) => {
+    const url = cleanStr(req.body?.url, 2048);
+    if (!url) {
+      res.status(400).json({ error: 'A page URL is required.' });
+      return;
+    }
+    try {
+      const result = await inspectSearchConsoleUrl(url);
+      res.json({ ok: true, result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'URL inspection failed.';
+      const status = /does not belong|valid absolute|HTTPS|GSC_SITE_URL/i.test(message) ? 400 : 502;
+      res.status(status).json({ ok: false, error: message });
+    }
   });
 
   // 9. Full Public Website Audit
