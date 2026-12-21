@@ -1530,6 +1530,86 @@ export function createApiRouter(): Router {
     });
   });
 
+  // SEO Monitoring 3.0: page-level issue inventory built from live registry, sitemap and Search Console signals.
+  admin.get('/seo/monitoring', async (_req: Request, res: Response) => {
+    try {
+      const snapshot = await getNovaSourceSnapshot(false);
+      const issues: Array<{
+        id: string; url: string; page: string; severity: 'critical' | 'warning' | 'info';
+        category: string; issue: string; why: string; recommendation: string; source: string;
+      }> = [];
+      const add = (item: typeof issues[number]) => issues.push(item);
+      const titleGroups = new Map<string, Array<{ slug: string; name: string; url: string }>>();
+      for (const tool of snapshot.tools) {
+        const url = `${snapshot.publicUrl}/tools/${tool.slug}`;
+        const title = (tool.seoTitle || '').trim();
+        const description = (tool.seoDescription || '').trim();
+        const effectiveTitle = title || `${tool.name} | NOVA Tools`;
+        const group = titleGroups.get(effectiveTitle.toLowerCase()) || [];
+        group.push({ slug: tool.slug, name: tool.name, url });
+        titleGroups.set(effectiveTitle.toLowerCase(), group);
+        if (!title) add({ id: `${tool.slug}:missing-title`, url, page: tool.name, severity: 'warning', category: 'Metadata', issue: 'SEO title is not explicitly configured', why: 'The page falls back to a generated title, which may be less descriptive or distinctive.', recommendation: 'Add a unique, page-specific seoTitle in the public tool registry.', source: 'Tool registry' });
+        if (!description) add({ id: `${tool.slug}:missing-description`, url, page: tool.name, severity: 'warning', category: 'Metadata', issue: 'SEO description is not explicitly configured', why: 'The page may rely on a generic description or search-engine-selected snippet.', recommendation: 'Write a concise, unique description that accurately explains this tool.', source: 'Tool registry' });
+        else if (description.length < 60) add({ id: `${tool.slug}:short-description`, url, page: tool.name, severity: 'info', category: 'Metadata', issue: `SEO description is short (${description.length} characters)`, why: 'Very short descriptions may not communicate enough context in search results.', recommendation: 'Review whether the description can explain the tool and its main use more clearly; do not pad it unnecessarily.', source: 'Tool registry' });
+        if (title && (title.length < 20 || title.length > 65)) add({ id: `${tool.slug}:title-length`, url, page: tool.name, severity: 'info', category: 'Metadata', issue: `SEO title length is ${title.length} characters`, why: 'Titles that are unusually short or long deserve a relevance and readability review.', recommendation: 'Review title clarity and uniqueness; treat character length as a guideline, not a ranking rule.', source: 'Tool registry' });
+        if (!snapshot.sitemapUrls.includes(url)) add({ id: `${tool.slug}:sitemap`, url, page: tool.name, severity: 'warning', category: 'Discovery', issue: 'Tool URL not found in sitemap', why: 'The route may be harder for crawlers to discover through the submitted sitemap.', recommendation: 'Verify the route is intended to be indexable, then regenerate and deploy sitemap.xml.', source: 'Live sitemap' });
+      }
+      for (const [, pages] of titleGroups) {
+        if (pages.length > 1) for (const page of pages) add({ id: `${page.slug}:duplicate-title`, url: page.url, page: page.name, severity: 'warning', category: 'Metadata', issue: 'SEO title is duplicated across tool pages', why: `The same effective title is used by ${pages.length} tool pages, reducing page distinction.`, recommendation: 'Give this page a unique title that describes its specific function.', source: 'Tool registry' });
+      }
+      for (const guide of snapshot.guides) {
+        const matching = snapshot.sitemapUrls.some((url) => { try { return new URL(url).pathname.replace(/\/$/, '').split('/').includes(guide.slug); } catch { return false; } });
+        if (!matching) add({ id: `guide:${guide.slug}:sitemap`, url: `${snapshot.publicUrl}/guides/${guide.slug}`, page: guide.title, severity: 'warning', category: 'Discovery', issue: 'Guide URL not found in sitemap', why: 'The guide registry entry did not match a URL in the live sitemap.', recommendation: 'Confirm the guide route and sitemap generator use the same slug and canonical URL.', source: 'Guide registry + live sitemap' });
+      }
+      const search = await querySearchConsole(new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10), new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10)).catch(() => null);
+      const searchPages = search && 'pages' in search ? search.pages || [] : [];
+      for (const row of searchPages) {
+        const url = row.page;
+        if (row.impressions >= 10 && row.ctr < 0.02) add({ id: `gsc:${url}:low-ctr`, url, page: url.replace(snapshot.publicUrl, '') || url, severity: 'info', category: 'Performance', issue: `Low click-through rate: ${(row.ctr * 100).toFixed(2)}%`, why: `${row.impressions} impressions generated ${row.clicks} clicks in the available Search Console period.`, recommendation: 'Review query intent, title clarity and snippet relevance. Compare changes over a longer period before drawing conclusions.', source: 'Google Search Console (30-day window, excluding latest 3 days)' });
+        if (row.impressions >= 5 && row.position >= 11 && row.position <= 30) add({ id: `gsc:${url}:ranking`, url, page: url.replace(snapshot.publicUrl, '') || url, severity: 'info', category: 'Performance', issue: `Average position ${row.position.toFixed(1)}`, why: `${row.impressions} impressions show this page is appearing around page two or three for some queries.`, recommendation: 'Review the queries bringing impressions and improve usefulness, internal links and topical coverage where appropriate.', source: 'Google Search Console (30-day window, excluding latest 3 days)' });
+      }
+      const order = { critical: 0, warning: 1, info: 2 };
+      issues.sort((a, b) => order[a.severity] - order[b.severity] || a.page.localeCompare(b.page));
+      res.json({
+        auditedAt: new Date().toISOString(), publicUrl: snapshot.publicUrl,
+        sourceFetchedAt: snapshot.fetchedAt, sourceSha: snapshot.sourceSha,
+        summary: { total: issues.length, critical: issues.filter(x => x.severity === 'critical').length, warning: issues.filter(x => x.severity === 'warning').length, info: issues.filter(x => x.severity === 'info').length, pagesScanned: snapshot.tools.length + snapshot.guides.length },
+        issues,
+        limitations: ['Search Console performance signals are opportunities for review, not proof of a technical failure.', 'Indexing status is only confirmed by an explicit URL Inspection API request.', 'This scan checks registry metadata and sitemap membership; it does not claim to crawl every page HTML response.'],
+      });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'SEO monitoring scan failed.' });
+    }
+  });
+
+  admin.post('/seo/monitoring/run', async (req: Request, res: Response) => {
+    try {
+      const snapshot = await getNovaSourceSnapshot(true);
+      const submittedIssues = Array.isArray(req.body?.issues) ? req.body.issues.slice(0, 500) : [];
+      const issueIds = submittedIssues.map((item: unknown) => {
+        if (!item || typeof item !== 'object') return '';
+        const id = (item as { id?: unknown }).id;
+        return typeof id === 'string' ? id.slice(0, 300) : '';
+      }).filter(Boolean);
+      recordAuditLog({ actorId: req.owner?.email || 'admin', action: 'seo.monitoring_run', targetType: 'seo_monitoring', targetId: new Date().toISOString(), result: 'success', metadata: { sourceSha: snapshot.sourceSha, pagesInRegistry: snapshot.tools.length, guidesInRegistry: snapshot.guides.length, issueIds, issueCount: issueIds.length } });
+      res.json({ ok: true, message: 'Previous scan snapshot saved and live monitoring refreshed.' });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to record monitoring run.' });
+    }
+  });
+
+  admin.get('/seo/monitoring/history', (_req: Request, res: Response) => {
+    try {
+      const rows = getDb().prepare("SELECT id, target_id, safe_metadata, created_at FROM admin_audit_logs WHERE action = ? ORDER BY created_at DESC LIMIT 10").all('seo.monitoring_run') as Array<{ id: string; target_id: string; safe_metadata: string; created_at: string }>;
+      res.json({ items: rows.map((row) => {
+        const metadata = parseStoredJson<Record<string, unknown>>(row.safe_metadata, {});
+        return { id: row.id, auditedAt: row.target_id, createdAt: row.created_at, issueIds: Array.isArray(metadata.issueIds) ? metadata.issueIds.filter((id): id is string => typeof id === 'string') : [], issueCount: Number(metadata.issueCount || 0), pagesInRegistry: Number(metadata.pagesInRegistry || 0) };
+      }) });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Could not load monitoring history.' });
+    }
+  });
+
   admin.post('/seo/inspect-url', async (req: Request, res: Response) => {
     const url = cleanStr(req.body?.url, 2048);
     if (!url) {
