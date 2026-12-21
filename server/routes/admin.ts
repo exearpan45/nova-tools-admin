@@ -1445,14 +1445,14 @@ export function createApiRouter(): Router {
     );
     const toIsoDate = (value: string): string => {
       if (value === 'today') return new Date().toISOString().slice(0, 10);
-      const relative = /^(\\d+)daysAgo$/.exec(value);
+      const relative = /^(\d+)daysAgo$/.exec(value);
       if (relative) return new Date(Date.now() - Number(relative[1]) * 86400_000).toISOString().slice(0, 10);
       return value;
     };
     const searchStartDate = toIsoDate(startDate);
     const searchEndDate = toIsoDate(endDate);
     const isValidDate = (value: string) => {
-      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
       const parsed = new Date(value + 'T00:00:00.000Z');
       return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
     };
