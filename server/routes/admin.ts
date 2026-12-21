@@ -1562,7 +1562,8 @@ export function createApiRouter(): Router {
         if (!matching) add({ id: `guide:${guide.slug}:sitemap`, url: `${snapshot.publicUrl}/guides/${guide.slug}`, page: guide.title, severity: 'warning', category: 'Discovery', issue: 'Guide URL not found in sitemap', why: 'The guide registry entry did not match a URL in the live sitemap.', recommendation: 'Confirm the guide route and sitemap generator use the same slug and canonical URL.', source: 'Guide registry + live sitemap' });
       }
       const search = await querySearchConsole(new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10), new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10)).catch(() => null);
-      for (const row of search?.pages || []) {
+      const searchPages = search && 'pages' in search ? search.pages || [] : [];
+      for (const row of searchPages) {
         const url = row.page;
         if (row.impressions >= 10 && row.ctr < 0.02) add({ id: `gsc:${url}:low-ctr`, url, page: url.replace(snapshot.publicUrl, '') || url, severity: 'info', category: 'Performance', issue: `Low click-through rate: ${(row.ctr * 100).toFixed(2)}%`, why: `${row.impressions} impressions generated ${row.clicks} clicks in the available Search Console period.`, recommendation: 'Review query intent, title clarity and snippet relevance. Compare changes over a longer period before drawing conclusions.', source: 'Google Search Console (30-day window, excluding latest 3 days)' });
         if (row.impressions >= 5 && row.position >= 11 && row.position <= 30) add({ id: `gsc:${url}:ranking`, url, page: url.replace(snapshot.publicUrl, '') || url, severity: 'info', category: 'Performance', issue: `Average position ${row.position.toFixed(1)}`, why: `${row.impressions} impressions show this page is appearing around page two or three for some queries.`, recommendation: 'Review the queries bringing impressions and improve usefulness, internal links and topical coverage where appropriate.', source: 'Google Search Console (30-day window, excluding latest 3 days)' });
@@ -1584,8 +1585,6 @@ export function createApiRouter(): Router {
   admin.post('/seo/monitoring/run', async (req: Request, res: Response) => {
     try {
       const snapshot = await getNovaSourceSnapshot(true);
-      const response = await fetch(`http://127.0.0.1:${process.env.PORT || 3000}/api/admin/seo/monitoring`, { signal: AbortSignal.timeout(1000) }).catch(() => null);
-      void response;
       recordAuditLog({ actorId: req.owner?.email || 'admin', action: 'seo.monitoring_run', targetType: 'seo_monitoring', targetId: new Date().toISOString(), result: 'success', metadata: { sourceSha: snapshot.sourceSha, pagesInRegistry: snapshot.tools.length, guidesInRegistry: snapshot.guides.length } });
       res.json({ ok: true, message: 'Monitoring run recorded. Refresh the issue centre for the latest findings.' });
     } catch (err) {
