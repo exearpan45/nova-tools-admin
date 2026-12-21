@@ -197,7 +197,7 @@ export async function sendDailyWebsiteReport(ownerEmail: string, manual = false)
   const endDate = dateInIndia(3);
   const startDate = dateInIndia(9);
   const sinceIso = new Date(Date.now() - 7 * 86400_000).toISOString();
-  const siteUrl = (process.env.APP_URL || DEFAULT_SITE_URL).replace(/\/$/, '');
+  const siteUrl = (process.env.NOVA_PUBLIC_URL || DEFAULT_SITE_URL).replace(/\/$/, '');
   const sections: string[] = [
     'NOVA TOOLS — DAILY WEBSITE INTELLIGENCE REPORT',
     'Generated: ' + new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' (Asia/Kolkata)',
@@ -210,7 +210,7 @@ export async function sendDailyWebsiteReport(ownerEmail: string, manual = false)
   if (settings.includeAnalytics) tasks.push((async () => {
     const ga = await queryGa4Analytics(startDate, endDate);
     sections.push('GOOGLE ANALYTICS 4');
-    if (ga.configured && ga.totals && !ga.error) {
+    if (ga.configured && 'totals' in ga && ga.totals && !ga.error) {
       sections.push('Users: ' + ga.totals.totalUsers + ' · Active users: ' + ga.totals.activeUsers +
         ' · Sessions: ' + ga.totals.sessions + ' · Page views: ' + ga.totals.pageViews +
         ' · Engagement rate: ' + (ga.totals.engagementRate * 100).toFixed(1) + '%');
@@ -222,7 +222,7 @@ export async function sendDailyWebsiteReport(ownerEmail: string, manual = false)
   if (settings.includeSearch) tasks.push((async () => {
     const gsc = await querySearchConsole(startDate, endDate);
     sections.push('GOOGLE SEARCH CONSOLE / SEO PERFORMANCE');
-    if (gsc.configured && gsc.totals && !gsc.error) {
+    if (gsc.configured && 'totals' in gsc && gsc.totals && !gsc.error) {
       sections.push('Clicks: ' + gsc.totals.clicks + ' · Impressions: ' + gsc.totals.impressions +
         ' · CTR: ' + (gsc.totals.ctr * 100).toFixed(2) + '% · Average position: ' + gsc.totals.position.toFixed(1));
       sections.push('Top queries: ' + (gsc.queries || []).slice(0, 5).map((p) => p.query + ' (' + p.clicks + ' clicks)').join(' | '));
