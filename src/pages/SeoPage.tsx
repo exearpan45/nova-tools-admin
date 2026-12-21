@@ -3,6 +3,25 @@ import { AlertTriangle, CheckCircle2, RefreshCw, Search, MousePointerClick, Eye,
 import { apiRequest } from '../api/client';
 import { TrendLineChart, HorizontalBarChart } from '../components/Charts';
 
+interface UrlInspectionResponse {
+  inspectedUrl: string;
+  siteUrl: string;
+  inspectionResultLink: string | null;
+  inspectedAt: string;
+  indexStatus: {
+    verdict?: string;
+    coverageState?: string;
+    robotsTxtState?: string;
+    indexingState?: string;
+    lastCrawlTime?: string;
+    pageFetchState?: string;
+    googleCanonical?: string;
+    userCanonical?: string;
+    sitemap?: string[];
+    referringUrls?: string[];
+  } | null;
+  mobileUsability: { verdict?: string; issues?: Array<{ issueType?: string; severity?: string }> } | null;
+}
 interface SeoResponse {
   publicUrl: string;
   sitemapCount: number;
@@ -52,6 +71,10 @@ export const SeoPage: React.FC = () => {
   const [appliedCustomStart, setAppliedCustomStart] = useState('');
   const [appliedCustomEnd, setAppliedCustomEnd] = useState('');
   const [activeTable, setActiveTable] = useState<'queries' | 'pages'>('queries');
+  const [inspectionUrl, setInspectionUrl] = useState('');
+  const [inspection, setInspection] = useState<UrlInspectionResponse | null>(null);
+  const [inspectionLoading, setInspectionLoading] = useState(false);
+  const [inspectionError, setInspectionError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -100,6 +123,24 @@ export const SeoPage: React.FC = () => {
     { label: 'Structured data', ok: Boolean(data?.structuredDataDetected), detail: 'JSON-LD detected in homepage HTML' },
     { label: 'robots.txt available', ok: Boolean(data?.robotsTxt?.trim()), detail: 'Robots directives returned' },
   ];
+  const inspectUrl = async () => {
+    setInspectionLoading(true);
+    setInspectionError(null);
+    setInspection(null);
+    try {
+      const response = await apiRequest<{ ok: boolean; result?: UrlInspectionResponse; error?: string }>('/api/admin/seo/inspect-url', {
+        method: 'POST',
+        body: JSON.stringify({ url: inspectionUrl.trim() }),
+      });
+      if (!response.result) throw new Error(response.error || 'Google returned no inspection result.');
+      setInspection(response.result);
+    } catch (err) {
+      setInspectionError(err instanceof Error ? err.message : 'URL inspection failed.');
+    } finally {
+      setInspectionLoading(false);
+    }
+  };
+
   const exportAll = () => {
     if (!data) return;
     const rows: Array<Record<string, string | number | boolean>> = [];
@@ -141,6 +182,34 @@ export const SeoPage: React.FC = () => {
               <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2 pr-3">{activeTable==='queries'?'Search query':'Page URL'}</th><th className="pb-2 text-right">Clicks</th><th className="pb-2 text-right">Impressions</th><th className="pb-2 text-right">CTR</th><th className="pb-2 text-right">Position</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{activeTable==='queries' ? filteredQueries.map((item)=><tr key={item.query}><td className="max-w-[320px] truncate py-2.5 pr-3" title={item.query}>{item.query}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.clicks)}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.impressions)}</td><td className="py-2.5 text-right font-mono tabular-nums">{pct(item.ctr)}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.position.toFixed(1)}</td></tr>) : filteredSearchPages.map((item)=><tr key={item.page}><td className="max-w-[320px] truncate py-2.5 pr-3 font-mono" title={item.page}>{item.page.replace(data.publicUrl,'') || '/'}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.clicks)}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.impressions)}</td><td className="py-2.5 text-right font-mono tabular-nums">{pct(item.ctr)}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.position.toFixed(1)}</td></tr>)}</tbody></table>{(activeTable==='queries'?!filteredQueries.length:!filteredSearchPages.length)&&<div className="py-7 text-center text-xs text-slate-500">{filter?'No results match your filter.':'No rows returned for this period.'}</div>}</div>
             </article>
           </> : <div className={panel}><div className="flex items-start gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500"/><div><h3 className="text-sm font-semibold">Search Console data is not available</h3><p className="mt-1 text-xs leading-relaxed text-slate-500">{gsc?.error || 'The API did not return Search Console data. Confirm the connected Google account has access to this exact property.'}</p><p className="mt-2 text-[11px] text-slate-400">Property URL must match the Search Console property exactly, including https and trailing slash for URL-prefix properties.</p></div></div></div>}
+        </section>
+
+        <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
+          <div><h2 className="text-sm font-semibold">Google URL Inspection</h2><p className="mt-1 text-[11px] text-slate-500">Request the latest available inspection result from Google's Search Console URL Inspection API. This does not request indexing or force a recrawl.</p></div>
+          <article className={panel}>
+            <form onSubmit={(event) => { event.preventDefault(); void inspectUrl(); }} className="flex flex-col gap-2 sm:flex-row">
+              <input type="url" required value={inspectionUrl} onChange={(event) => setInspectionUrl(event.target.value)} placeholder="https://nova-tools-dun.vercel.app/tools/..." className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs outline-none focus:border-indigo-500 dark:border-slate-800 dark:bg-[#080D18]"/>
+              <button type="submit" disabled={inspectionLoading || !inspectionUrl.trim()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 text-xs font-semibold text-white disabled:opacity-50"><FileSearch className={`h-3.5 w-3.5 ${inspectionLoading ? 'animate-pulse' : ''}`}/>{inspectionLoading ? 'Inspecting…' : 'Inspect URL'}</button>
+            </form>
+            {inspectionError && <p role="alert" className="mt-3 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-600">{inspectionError}</p>}
+            {inspection && <div className="mt-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0"><p className="truncate text-xs font-semibold">{inspection.indexStatus?.verdict || 'No verdict returned'}</p><p className="mt-1 truncate text-[10px] text-slate-500">{inspection.inspectedUrl}</p></div>{inspection.inspectionResultLink && <a href={inspection.inspectionResultLink} target="_blank" rel="noreferrer" className="text-[11px] text-indigo-500 hover:underline">Open in Search Console</a>}</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {[
+                  ['Coverage', inspection.indexStatus?.coverageState],
+                  ['Indexing state', inspection.indexStatus?.indexingState],
+                  ['Robots.txt', inspection.indexStatus?.robotsTxtState],
+                  ['Page fetch', inspection.indexStatus?.pageFetchState],
+                  ['Google canonical', inspection.indexStatus?.googleCanonical],
+                  ['User canonical', inspection.indexStatus?.userCanonical],
+                  ['Last crawl', inspection.indexStatus?.lastCrawlTime ? new Date(inspection.indexStatus.lastCrawlTime).toLocaleString() : undefined],
+                  ['Mobile usability', inspection.mobileUsability?.verdict],
+                ].map(([label, value]) => <div key={label} className="min-w-0 rounded-lg border border-slate-100 p-3 dark:border-slate-800"><p className="text-[10px] text-slate-500">{label}</p><p className="mt-1 break-words text-[11px] font-medium">{value || 'Not returned'}</p></div>)}
+              </div>
+              {!!inspection.indexStatus?.sitemap?.length && <div><p className="text-[10px] font-semibold text-slate-500">Sitemaps</p><ul className="mt-1 space-y-1 text-[10px] text-slate-500">{inspection.indexStatus.sitemap.map((item)=><li key={item} className="break-all">{item}</li>)}</ul></div>}
+              <p className="text-[10px] text-slate-400">Inspection result received {new Date(inspection.inspectedAt).toLocaleString()}. Google may return cached inspection data.</p>
+            </div>}
+          </article>
         </section>
 
         <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
