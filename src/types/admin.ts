@@ -16,7 +16,8 @@ export type AdminSection =
   | 'notifications'
   | 'error-center'
   | 'profile'
-  | 'deployments';
+  | 'deployments'
+  | 'daily-report';
 
 export interface OwnerProfile {
   email: string;

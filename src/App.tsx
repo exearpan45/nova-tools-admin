@@ -21,6 +21,7 @@ const OperationsPage = lazy(() => import('./pages/OperationsPage').then((m) => (
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
 const ErrorCenterPage = lazy(() => import('./pages/ErrorCenterPage').then((m) => ({ default: m.ErrorCenterPage })));
 const DeploymentMonitorPage = lazy(() => import('./pages/DeploymentMonitorPage').then((m) => ({ default: m.DeploymentMonitorPage })));
+const DailyReportPage = lazy(() => import('./pages/DailyReportPage').then((m) => ({ default: m.DailyReportPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const PublicFeedbackPage = lazy(() => import('./pages/PublicFeedbackPage').then((m) => ({ default: m.PublicFeedbackPage })));
 
@@ -222,6 +223,7 @@ export default function App() {
         {section === 'notifications' && <NotificationsPage notifications={notifications} unreadCount={unreadNotifications} onUpdate={handleUpdateNotification} onBulkUpdate={handleBulkUpdateNotifications} onRefresh={() => void fetchNotifications()} refreshing={notificationRefreshing} error={notificationError} />}
         {section === 'error-center' && <ErrorCenterPage notifications={notifications} onRefresh={() => void fetchNotifications()} refreshing={notificationRefreshing} error={notificationError} />}
         {section === 'deployments' && <DeploymentMonitorPage />}
+        {section === 'daily-report' && <DailyReportPage />}
         {section === 'profile' && <ProfilePage />}
       </Suspense>
       </RuntimeErrorBoundary>
