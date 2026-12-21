@@ -20,6 +20,11 @@ interface SeoHttpCheckResult {
   results: Array<{ url: string; status: number | null; ok: boolean; durationMs: number; finalUrl: string; issue: string | null }>;
   limitations: string[];
 }
+interface SeoTechnicalCheckResult {
+  checkedAt: string; checked: number; pagesWithIssues: number;
+  results: Array<{ url: string; status: number | null; durationMs: number; finalUrl: string; title: string; description: string; canonical: string; robots: string; h1Count: number; issues: string[] }>;
+  limitations: string[];
+}
 interface SeoMonitoringHistoryItem { id: string; auditedAt: string; createdAt: string; issueIds: string[]; issueCount: number; pagesInRegistry: number; }
 interface SeoMonitoringResponse {
   auditedAt: string; publicUrl: string; sourceFetchedAt: string; sourceSha: string | null;
@@ -109,6 +114,9 @@ export const SeoPage: React.FC = () => {
   const [httpChecks, setHttpChecks] = useState<SeoHttpCheckResult | null>(null);
   const [httpLoading, setHttpLoading] = useState(false);
   const [httpError, setHttpError] = useState<string | null>(null);
+  const [technicalChecks, setTechnicalChecks] = useState<SeoTechnicalCheckResult | null>(null);
+  const [technicalLoading, setTechnicalLoading] = useState(false);
+  const [technicalError, setTechnicalError] = useState<string | null>(null);
 
 
 
@@ -182,6 +190,12 @@ export const SeoPage: React.FC = () => {
     try { setHttpChecks(await apiRequest<SeoHttpCheckResult>('/api/admin/seo/monitoring/http-check')); }
     catch (err) { setHttpError(err instanceof Error ? err.message : 'Live URL checks failed.'); }
     finally { setHttpLoading(false); }
+  };
+  const runTechnicalChecks = async () => {
+    setTechnicalLoading(true); setTechnicalError(null);
+    try { setTechnicalChecks(await apiRequest<SeoTechnicalCheckResult>('/api/admin/seo/monitoring/technical-check')); }
+    catch (err) { setTechnicalError(err instanceof Error ? err.message : 'Technical SEO checks failed.'); }
+    finally { setTechnicalLoading(false); }
   };
   const visibleIssues = (monitoring?.issues || []).filter((item) => issueFilter === 'all' || item.severity === issueFilter);
   const previousIssueIds = new Set(monitoringHistory[0]?.issueIds || []);
@@ -339,6 +353,13 @@ export const SeoPage: React.FC = () => {
               {httpChecks && <><div className="mt-3 grid grid-cols-3 gap-2"><div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Checked</p><p className="mt-1 font-mono text-xl font-semibold">{httpChecks.checked}</p></div><div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Passed</p><p className="mt-1 font-mono text-xl font-semibold text-emerald-500">{httpChecks.passed}</p></div><div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Failed</p><p className="mt-1 font-mono text-xl font-semibold text-rose-500">{httpChecks.failed}</p></div></div>
                 <div className="mt-3 space-y-2">{httpChecks.results.map((item)=><div key={item.url} className="flex min-w-0 flex-col gap-1 rounded-lg border border-slate-200 p-3 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800"><div className="min-w-0"><a href={item.url} target="_blank" rel="noreferrer" className="block break-all text-[10px] text-indigo-500 hover:underline">{item.url}</a><p className="mt-1 text-[10px] text-slate-500">{item.issue || "HTTP response received"} · {item.durationMs} ms</p></div><span className={item.ok ? "shrink-0 text-[10px] font-semibold text-emerald-500" : "shrink-0 text-[10px] font-semibold text-rose-500"}>{item.status ? `HTTP ${item.status}` : "NO RESPONSE"} · {item.ok ? "PASS" : "FAIL"}</span></div>)}</div>
                 <div className="mt-3 rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] font-semibold text-slate-500">HTTP check scope</p><ul className="mt-1 list-inside list-disc space-y-1 text-[10px] leading-relaxed text-slate-500">{httpChecks.limitations.map((item)=><li key={item}>{item}</li>)}</ul><p className="mt-2 text-[9px] text-slate-400">Checked {new Date(httpChecks.checkedAt).toLocaleString()}.</p></div></>}
+            </article>
+            <article className={panel}>
+              <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">On-page technical audit · 5.0</h3><p className="mt-1 text-[10px] text-slate-500">Inspects actual server-returned HTML for title, description, canonical, robots and H1 signals on up to 10 pages.</p></div><button type="button" onClick={() => void runTechnicalChecks()} disabled={technicalLoading} className="inline-flex h-9 items-center gap-2 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white disabled:opacity-60"><RefreshCw className={technicalLoading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"}/>{technicalLoading ? "Auditing pages…" : "Run technical audit"}</button></div>
+              {technicalError && <div role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/20 dark:text-rose-300">{technicalError}</div>}
+              {technicalChecks && <><div className="mt-3 grid grid-cols-2 gap-2"><div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Pages inspected</p><p className="mt-1 font-mono text-xl font-semibold">{technicalChecks.checked}</p></div><div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Pages needing review</p><p className="mt-1 font-mono text-xl font-semibold text-amber-500">{technicalChecks.pagesWithIssues}</p></div></div>
+                <div className="mt-3 space-y-2">{technicalChecks.results.map((item)=><div key={item.url} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"><a href={item.url} target="_blank" rel="noreferrer" className="break-all text-[10px] text-indigo-500 hover:underline">{item.url}</a><p className="mt-1 break-words text-xs font-medium">{item.title || "No HTML title detected"}</p><p className="mt-1 break-words text-[10px] text-slate-500">{item.description || "No meta description detected"}</p><div className="mt-2 flex flex-wrap gap-2 text-[9px] text-slate-500"><span>HTTP {item.status ?? "—"}</span><span>{item.durationMs} ms</span><span>H1: {item.h1Count}</span><span>Robots: {item.robots || "default"}</span></div>{item.canonical && <p className="mt-1 break-all text-[9px] text-slate-500">Canonical: {item.canonical}</p>}<div className="mt-2 flex flex-wrap gap-1">{item.issues.length ? item.issues.map((issue)=><span key={issue} className="rounded-md bg-amber-50 px-2 py-1 text-[9px] text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">{issue}</span>) : <span className="rounded-md bg-emerald-50 px-2 py-1 text-[9px] text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300">No sampled issue detected</span>}</div></div>)}</div>
+                <div className="mt-3 rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] font-semibold text-slate-500">Audit limitations</p><ul className="mt-1 list-inside list-disc space-y-1 text-[10px] text-slate-500">{technicalChecks.limitations.map((item)=><li key={item}>{item}</li>)}</ul><p className="mt-2 text-[9px] text-slate-400">Checked {new Date(technicalChecks.checkedAt).toLocaleString()}.</p></div></>}
             </article>
             <article className={panel}><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Detected page issues</h3><p className="mt-1 text-[10px] text-slate-500">Last scan: {new Date(monitoring.auditedAt).toLocaleString()} · grouped by page and issue.</p></div>
               <div className="flex flex-wrap gap-1">{(["all","critical","warning","info"] as const).map((value)=><button key={value} type="button" onClick={()=>setIssueFilter(value)} aria-pressed={issueFilter===value} className={issueFilter===value ? "rounded-md bg-indigo-600 px-2.5 py-1.5 text-[10px] font-semibold text-white" : "rounded-md border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-500 dark:border-slate-700"}>{value==="all"?"All":value.charAt(0).toUpperCase()+value.slice(1)}</button>)}</div></div>
