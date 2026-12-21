@@ -1438,7 +1438,28 @@ export function createApiRouter(): Router {
   // 8. SEO Control Center & Search Console
   admin.get('/seo', async (req: Request, res: Response) => {
     const range = cleanStr(req.query.range, 20) || '30d';
-    const { startDate, endDate } = resolveDateRange(range);
+    const { startDate, endDate } = resolveDateRange(
+      range,
+      cleanStr(req.query.startDate, 10),
+      cleanStr(req.query.endDate, 10),
+    );
+    const toIsoDate = (value: string): string => {
+      if (value === 'today') return new Date().toISOString().slice(0, 10);
+      const relative = /^(\\d+)daysAgo$/.exec(value);
+      if (relative) return new Date(Date.now() - Number(relative[1]) * 86400_000).toISOString().slice(0, 10);
+      return value;
+    };
+    const searchStartDate = toIsoDate(startDate);
+    const searchEndDate = toIsoDate(endDate);
+    const isValidDate = (value: string) => {
+      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+      const parsed = new Date(value + 'T00:00:00.000Z');
+      return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+    };
+    if (!isValidDate(searchStartDate) || !isValidDate(searchEndDate) || searchStartDate > searchEndDate) {
+      res.status(400).json({ error: 'Invalid SEO reporting date range.' });
+      return;
+    }
     const snapshot = await getNovaSourceSnapshot(false);
 
     const titleCount = new Map<string, string[]>();
@@ -1471,11 +1492,7 @@ export function createApiRouter(): Router {
       .filter(([, slugs]) => slugs.length > 1)
       .map(([title, slugs]) => ({ title, slugs }));
 
-    const today = new Date().toISOString().slice(0, 10);
-    const past = new Date(Date.now() - (startDate === '7daysAgo' ? 7 : startDate === '90daysAgo' ? 90 : 30) * 86400_000)
-      .toISOString()
-      .slice(0, 10);
-    const searchConsole = await querySearchConsole(past, today);
+    const searchConsole = await querySearchConsole(searchStartDate, searchEndDate);
 
     res.json({
       publicUrl: snapshot.publicUrl,
@@ -1488,7 +1505,10 @@ export function createApiRouter(): Router {
       openGraphDetected: snapshot.indexHtml.includes('property="og:title"'),
       pageReports,
       searchConsole,
-      rangeEnd: endDate,
+      range: { startDate: searchStartDate, endDate: searchEndDate },
+      snapshotFetchedAt: snapshot.fetchedAt,
+      sourceSha: snapshot.sourceSha,
+      rangeEnd: searchEndDate,
     });
   });
 
