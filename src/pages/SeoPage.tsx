@@ -25,7 +25,7 @@ interface SeoTechnicalCheckResult {
   results: Array<{ url: string; status: number | null; durationMs: number; finalUrl: string; title: string; description: string; canonical: string; robots: string; h1Count: number; issues: string[] }>;
   limitations: string[];
 }
-interface SeoMonitoringHistoryItem { id: string; auditedAt: string; createdAt: string; issueIds: string[]; issueCount: number; pagesInRegistry: number; }
+interface SeoMonitoringHistoryItem { id: string; auditedAt: string; createdAt: string; issueIds: string[]; issueCount: number; criticalCount?: number; warningCount?: number; infoCount?: number; pagesInRegistry: number; }
 interface SeoMonitoringResponse {
   auditedAt: string; publicUrl: string; sourceFetchedAt: string; sourceSha: string | null;
   summary: { total: number; critical: number; warning: number; info: number; pagesScanned: number };
@@ -344,7 +344,7 @@ export const SeoPage: React.FC = () => {
                 <div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Current findings</p><p className="mt-1 font-mono text-xl font-semibold">{monitoring.summary.total}</p></div>
                 <div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Saved snapshots</p><p className="mt-1 font-mono text-xl font-semibold">{monitoringHistory.length}</p></div>
               </div>
-              {monitoringHistory.length > 0 && <p className="mt-3 text-[10px] text-slate-500">Previous baseline: {new Date(monitoringHistory[0].createdAt).toLocaleString()} · {monitoringHistory[0].issueCount} issue IDs captured. “No longer detected” means the current scan did not return that signal; it is not a manual resolution confirmation.</p>}
+              {monitoringHistory.length > 0 && <p className="mt-3 text-[10px] text-slate-500">Previous baseline: {new Date(monitoringHistory[0].createdAt).toLocaleString()} · {monitoringHistory[0].issueCount} issue IDs captured ({monitoringHistory[0].criticalCount || 0} critical · {monitoringHistory[0].warningCount || 0} warnings · {monitoringHistory[0].infoCount || 0} info). “No longer detected” means the current scan did not return that signal; it is not a manual resolution confirmation.</p>}
               {!monitoringHistory.length && <p className="mt-3 text-[10px] text-slate-500">Run the scan again after the initial baseline to compare changes.</p>}
             </article>
 <article className={panel}>

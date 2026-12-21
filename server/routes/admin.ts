@@ -1675,28 +1675,57 @@ export function createApiRouter(): Router {
     }
   });
 
+  // SEO Monitoring 6.0: persist scan history in Supabase when configured and create actionable alerts.
   admin.post('/seo/monitoring/run', async (req: Request, res: Response) => {
     try {
       const snapshot = await getNovaSourceSnapshot(true);
       const submittedIssues = Array.isArray(req.body?.issues) ? req.body.issues.slice(0, 500) : [];
-      const issueIds = submittedIssues.map((item: unknown) => {
-        if (!item || typeof item !== 'object') return '';
-        const id = (item as { id?: unknown }).id;
-        return typeof id === 'string' ? id.slice(0, 300) : '';
-      }).filter(Boolean);
-      recordAuditLog({ actorId: req.owner?.email || 'admin', action: 'seo.monitoring_run', targetType: 'seo_monitoring', targetId: new Date().toISOString(), result: 'success', metadata: { sourceSha: snapshot.sourceSha, pagesInRegistry: snapshot.tools.length, guidesInRegistry: snapshot.guides.length, issueIds, issueCount: issueIds.length } });
-      res.json({ ok: true, message: 'Previous scan snapshot saved and live monitoring refreshed.' });
+      const normalizedIssues = submittedIssues.filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+      const issueIds = normalizedIssues.map((item) => typeof item.id === 'string' ? item.id.slice(0, 300) : '').filter(Boolean);
+      const criticalCount = normalizedIssues.filter((item) => item.severity === 'critical').length;
+      const warningCount = normalizedIssues.filter((item) => item.severity === 'warning').length;
+      const infoCount = normalizedIssues.filter((item) => item.severity === 'info').length;
+      const auditedAt = new Date().toISOString();
+      const metadata = { sourceSha: snapshot.sourceSha, pagesInRegistry: snapshot.tools.length, guidesInRegistry: snapshot.guides.length, issueIds, issueCount: issueIds.length, criticalCount, warningCount, infoCount };
+
+      if (isSupabaseServerConfigured()) {
+        await writeAdminAudit(req.owner?.email || 'admin', 'seo.monitoring_run', 'seo_monitoring', auditedAt, metadata);
+        if (criticalCount > 0 || warningCount > 0) {
+          const severity = criticalCount > 0 ? 'error' : 'warning';
+          const title = criticalCount > 0 ? 'Critical SEO monitoring issues detected' : 'SEO monitoring needs attention';
+          const message = `Latest scan found ${criticalCount} critical, ${warningCount} warning and ${infoCount} informational issue(s).`;
+          await supabaseJson('/rest/v1/admin_notifications', {
+            method: 'POST',
+            headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify([{ id: crypto.randomUUID(), title, message, severity, related_type: 'seo_monitoring', related_id: auditedAt, status: 'unread', created_at: auditedAt }]),
+          }).catch(() => undefined);
+        }
+      } else {
+        recordAuditLog({ actorId: req.owner?.email || 'admin', action: 'seo.monitoring_run', targetType: 'seo_monitoring', targetId: auditedAt, result: 'success', metadata });
+        if (criticalCount > 0 || warningCount > 0) {
+          createNotification({
+            title: criticalCount > 0 ? 'Critical SEO monitoring issues detected' : 'SEO monitoring needs attention',
+            message: `Latest scan found ${criticalCount} critical, ${warningCount} warning and ${infoCount} informational issue(s).`,
+            severity: criticalCount > 0 ? 'error' : 'warning',
+            relatedType: 'seo_monitoring',
+            relatedId: auditedAt,
+          });
+        }
+      }
+      res.json({ ok: true, auditedAt, issueCount: issueIds.length, criticalCount, warningCount, infoCount, persisted: isSupabaseServerConfigured(), message: 'SEO monitoring scan recorded.' });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to record monitoring run.' });
     }
   });
 
-  admin.get('/seo/monitoring/history', (_req: Request, res: Response) => {
+  admin.get('/seo/monitoring/history', async (_req: Request, res: Response) => {
     try {
-      const rows = getDb().prepare("SELECT id, target_id, safe_metadata, created_at FROM admin_audit_logs WHERE action = ? ORDER BY created_at DESC LIMIT 10").all('seo.monitoring_run') as Array<{ id: string; target_id: string; safe_metadata: string; created_at: string }>;
+      const rows = isSupabaseServerConfigured()
+        ? await supabaseJson<Array<{ id: string; target_id: string; safe_metadata: unknown; created_at: string }>>('/rest/v1/admin_audit_logs?action=eq.seo.monitoring_run&select=id,target_id,safe_metadata,created_at&order=created_at.desc&limit=10')
+        : getDb().prepare("SELECT id, target_id, safe_metadata, created_at FROM admin_audit_logs WHERE action = ? ORDER BY created_at DESC LIMIT 10").all('seo.monitoring_run') as Array<{ id: string; target_id: string; safe_metadata: unknown; created_at: string }>;
       res.json({ items: rows.map((row) => {
         const metadata = parseStoredJson<Record<string, unknown>>(row.safe_metadata, {});
-        return { id: row.id, auditedAt: row.target_id, createdAt: row.created_at, issueIds: Array.isArray(metadata.issueIds) ? metadata.issueIds.filter((id): id is string => typeof id === 'string') : [], issueCount: Number(metadata.issueCount || 0), pagesInRegistry: Number(metadata.pagesInRegistry || 0) };
+        return { id: row.id, auditedAt: row.target_id, createdAt: row.created_at, issueIds: Array.isArray(metadata.issueIds) ? metadata.issueIds.filter((id): id is string => typeof id === 'string') : [], issueCount: Number(metadata.issueCount || 0), criticalCount: Number(metadata.criticalCount || 0), warningCount: Number(metadata.warningCount || 0), infoCount: Number(metadata.infoCount || 0), pagesInRegistry: Number(metadata.pagesInRegistry || 0) };
       }) });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Could not load monitoring history.' });
