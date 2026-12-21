@@ -11,6 +11,15 @@ interface SeoAuditHistoryItem {
   metadata: { critical?: number; warning?: number; info?: number; pass?: number; httpStatus?: number | null; findings?: number };
   createdAt: string;
 }
+interface SeoMonitoringIssue {
+  id: string; url: string; page: string; severity: 'critical' | 'warning' | 'info';
+  category: string; issue: string; why: string; recommendation: string; source: string;
+}
+interface SeoMonitoringResponse {
+  auditedAt: string; publicUrl: string; sourceFetchedAt: string; sourceSha: string | null;
+  summary: { total: number; critical: number; warning: number; info: number; pagesScanned: number };
+  issues: SeoMonitoringIssue[]; limitations: string[];
+}
 interface UrlInspectionResponse {
   inspectedUrl: string;
   siteUrl: string;
@@ -86,6 +95,11 @@ export const SeoPage: React.FC = () => {
   const [auditHistory, setAuditHistory] = useState<SeoAuditHistoryItem[]>([]);
   const [auditRunning, setAuditRunning] = useState(false);
   const [auditHistoryError, setAuditHistoryError] = useState<string | null>(null);
+  const [monitoring, setMonitoring] = useState<SeoMonitoringResponse | null>(null);
+  const [monitoringLoading, setMonitoringLoading] = useState(false);
+  const [monitoringError, setMonitoringError] = useState<string | null>(null);
+  const [issueFilter, setIssueFilter] = useState<'all' | 'critical' | 'warning' | 'info'>('all');
+
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -128,6 +142,23 @@ export const SeoPage: React.FC = () => {
     }
   };
 
+
+  const loadMonitoring = useCallback(async () => {
+    setMonitoringLoading(true); setMonitoringError(null);
+    try { setMonitoring(await apiRequest<SeoMonitoringResponse>('/api/admin/seo/monitoring')); }
+    catch (err) { setMonitoringError(err instanceof Error ? err.message : 'Unable to load SEO monitoring issues.'); }
+    finally { setMonitoringLoading(false); }
+  }, []);
+  useEffect(() => { void loadMonitoring(); }, [loadMonitoring]);
+  const runMonitoring = async () => {
+    setMonitoringLoading(true); setMonitoringError(null);
+    try {
+      await apiRequest('/api/admin/seo/monitoring/run', { method: 'POST', body: JSON.stringify({}) });
+      setMonitoring(await apiRequest<SeoMonitoringResponse>('/api/admin/seo/monitoring'));
+    } catch (err) { setMonitoringError(err instanceof Error ? err.message : 'SEO monitoring scan failed.'); }
+    finally { setMonitoringLoading(false); }
+  };
+  const visibleIssues = (monitoring?.issues || []).filter((item) => issueFilter === 'all' || item.severity === issueFilter);
   const gsc = data?.searchConsole;
   const totals = gsc?.totals;
   const searchReady = Boolean(gsc?.configured && !gsc.error && totals);
@@ -251,7 +282,28 @@ export const SeoPage: React.FC = () => {
           </article>
         </section>
 
-        <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
+                <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
+          <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-sm font-semibold">SEO Monitoring 3.0 · Issue Center</h2><p className="mt-1 text-[11px] text-slate-500">Page-level findings from the live tool registry, guide inventory, sitemap and available Search Console data.</p></div>
+            <button type="button" onClick={() => void runMonitoring()} disabled={monitoringLoading} className="inline-flex h-9 items-center gap-2 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white disabled:opacity-60"><RefreshCw className={monitoringLoading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"}/>{monitoringLoading ? "Scanning…" : "Run full scan"}</button></div>
+          {monitoringError && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/20 dark:text-rose-300">{monitoringError}</div>}
+          {monitoring && <><div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
+            <article className={panel}><p className="text-[11px] text-slate-500">Pages scanned</p><p className="mt-2 font-mono text-2xl font-semibold">{number(monitoring.summary.pagesScanned)}</p></article>
+            <article className={panel}><p className="text-[11px] text-slate-500">Total findings</p><p className="mt-2 font-mono text-2xl font-semibold">{number(monitoring.summary.total)}</p></article>
+            <article className={panel}><p className="text-[11px] text-slate-500">Critical</p><p className="mt-2 font-mono text-2xl font-semibold text-rose-500">{number(monitoring.summary.critical)}</p></article>
+            <article className={panel}><p className="text-[11px] text-slate-500">Warnings</p><p className="mt-2 font-mono text-2xl font-semibold text-amber-500">{number(monitoring.summary.warning)}</p></article>
+            <article className={panel}><p className="text-[11px] text-slate-500">Review suggestions</p><p className="mt-2 font-mono text-2xl font-semibold text-indigo-400">{number(monitoring.summary.info)}</p></article></div>
+            <article className={panel}><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Detected page issues</h3><p className="mt-1 text-[10px] text-slate-500">Last scan: {new Date(monitoring.auditedAt).toLocaleString()} · grouped by page and issue.</p></div>
+              <div className="flex flex-wrap gap-1">{(["all","critical","warning","info"] as const).map((value)=><button key={value} type="button" onClick={()=>setIssueFilter(value)} aria-pressed={issueFilter===value} className={issueFilter===value ? "rounded-md bg-indigo-600 px-2.5 py-1.5 text-[10px] font-semibold text-white" : "rounded-md border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-500 dark:border-slate-700"}>{value==="all"?"All":value.charAt(0).toUpperCase()+value.slice(1)}</button>)}</div></div>
+              <div className="mt-3 space-y-2">{visibleIssues.slice(0,150).map((item)=><div key={item.id} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p className="text-xs font-semibold">{item.page}</p><a href={item.url} target="_blank" rel="noreferrer" className="mt-1 block break-all text-[10px] text-indigo-500 hover:underline">{item.url}</a></div><span className={item.severity==="critical" ? "shrink-0 rounded-full bg-rose-500/10 px-2 py-1 text-[10px] font-semibold text-rose-500" : item.severity==="warning" ? "shrink-0 rounded-full bg-amber-500/10 px-2 py-1 text-[10px] font-semibold text-amber-500" : "shrink-0 rounded-full bg-indigo-500/10 px-2 py-1 text-[10px] font-semibold text-indigo-400"}>{item.severity.toUpperCase()}</span></div>
+                <p className="mt-2 text-xs font-medium">{item.issue}</p><p className="mt-1 text-[11px] leading-relaxed text-slate-500"><b>Why:</b> {item.why}</p><p className="mt-1 text-[11px] leading-relaxed text-slate-500"><b>Fix:</b> {item.recommendation}</p><p className="mt-2 text-[9px] text-slate-400">Category: {item.category} · Source: {item.source}</p></div>)}</div>
+              {!visibleIssues.length && <p className="py-8 text-center text-xs text-slate-500">{monitoringLoading?"Scanning current pages…":"No findings in this severity filter."}</p>}
+              {monitoring.issues.length>150 && <p className="mt-3 text-[10px] text-slate-400">Showing first 150 of {monitoring.issues.length} findings.</p>}
+              <div className="mt-3 rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] font-semibold text-slate-500">Scan limitations</p><ul className="mt-1 list-inside list-disc space-y-1 text-[10px] leading-relaxed text-slate-500">{monitoring.limitations.map((item)=><li key={item}>{item}</li>)}</ul></div>
+            </article></>}
+          {!monitoring && monitoringLoading && <article className={panel}><p className="text-xs text-slate-500">Loading page-level SEO monitoring…</p></article>}
+        </section>
+<section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
           <div><h2 className="text-sm font-semibold">SEO opportunities</h2><p className="mt-1 text-[11px] text-slate-500">Prioritized signals derived from the selected Search Console period and current page registry. These are review suggestions, not automatic edits.</p></div>
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
             <article className={panel}><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Review low-CTR pages</h3><span className="rounded-full bg-amber-500/10 px-2 py-1 text-[10px] text-amber-500">{opportunities.lowCtr.length} found</span></div><p className="mt-1 text-[10px] text-slate-500">Pages with at least 10 impressions and CTR below 2%.</p><ul className="mt-3 space-y-2">{opportunities.lowCtr.map((item)=><li key={item.page} className="min-w-0 border-t border-slate-100 pt-2 dark:border-slate-800"><a href={item.page} target="_blank" rel="noreferrer" className="block truncate text-[11px] font-medium text-indigo-500 hover:underline">{item.page.replace(data?.publicUrl || '', '') || item.page}</a><p className="mt-1 text-[10px] text-slate-500">{number(item.impressions)} impressions · {pct(item.ctr)} CTR · position {item.position.toFixed(1)}</p></li>)}</ul>{!opportunities.lowCtr.length && <p className="mt-3 text-[11px] text-slate-500">No matching pages in this period.</p>}</article>
