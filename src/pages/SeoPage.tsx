@@ -3,6 +3,14 @@ import { AlertTriangle, CheckCircle2, RefreshCw, Search, MousePointerClick, Eye,
 import { apiRequest } from '../api/client';
 import { TrendLineChart, HorizontalBarChart } from '../components/Charts';
 
+interface SeoAuditHistoryItem {
+  id: string;
+  actor: string;
+  auditedAt: string;
+  result: string;
+  metadata: { critical?: number; warning?: number; info?: number; pass?: number; httpStatus?: number | null; findings?: number };
+  createdAt: string;
+}
 interface UrlInspectionResponse {
   inspectedUrl: string;
   siteUrl: string;
@@ -75,6 +83,9 @@ export const SeoPage: React.FC = () => {
   const [inspection, setInspection] = useState<UrlInspectionResponse | null>(null);
   const [inspectionLoading, setInspectionLoading] = useState(false);
   const [inspectionError, setInspectionError] = useState<string | null>(null);
+  const [auditHistory, setAuditHistory] = useState<SeoAuditHistoryItem[]>([]);
+  const [auditRunning, setAuditRunning] = useState(false);
+  const [auditHistoryError, setAuditHistoryError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -94,6 +105,28 @@ export const SeoPage: React.FC = () => {
     } finally { setLoading(false); }
   }, [range, appliedCustomStart, appliedCustomEnd]);
   useEffect(() => { void load(); }, [load]);
+  const loadAuditHistory = useCallback(async () => {
+    try {
+      const result = await apiRequest<{ items: SeoAuditHistoryItem[] }>('/api/admin/seo/audit-history');
+      setAuditHistory(Array.isArray(result.items) ? result.items : []);
+      setAuditHistoryError(null);
+    } catch (err) {
+      setAuditHistoryError(err instanceof Error ? err.message : 'Unable to load audit history.');
+    }
+  }, []);
+  useEffect(() => { void loadAuditHistory(); }, [loadAuditHistory]);
+  const runPublicAudit = async () => {
+    setAuditRunning(true);
+    setAuditHistoryError(null);
+    try {
+      await apiRequest('/api/admin/audit-public');
+      await loadAuditHistory();
+    } catch (err) {
+      setAuditHistoryError(err instanceof Error ? err.message : 'Public SEO audit failed.');
+    } finally {
+      setAuditRunning(false);
+    }
+  };
 
   const gsc = data?.searchConsole;
   const totals = gsc?.totals;
@@ -182,6 +215,12 @@ export const SeoPage: React.FC = () => {
               <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2 pr-3">{activeTable==='queries'?'Search query':'Page URL'}</th><th className="pb-2 text-right">Clicks</th><th className="pb-2 text-right">Impressions</th><th className="pb-2 text-right">CTR</th><th className="pb-2 text-right">Position</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{activeTable==='queries' ? filteredQueries.map((item)=><tr key={item.query}><td className="max-w-[320px] truncate py-2.5 pr-3" title={item.query}>{item.query}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.clicks)}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.impressions)}</td><td className="py-2.5 text-right font-mono tabular-nums">{pct(item.ctr)}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.position.toFixed(1)}</td></tr>) : filteredSearchPages.map((item)=><tr key={item.page}><td className="max-w-[320px] truncate py-2.5 pr-3 font-mono" title={item.page}>{item.page.replace(data.publicUrl,'') || '/'}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.clicks)}</td><td className="py-2.5 text-right font-mono tabular-nums">{number(item.impressions)}</td><td className="py-2.5 text-right font-mono tabular-nums">{pct(item.ctr)}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.position.toFixed(1)}</td></tr>)}</tbody></table>{(activeTable==='queries'?!filteredQueries.length:!filteredSearchPages.length)&&<div className="py-7 text-center text-xs text-slate-500">{filter?'No results match your filter.':'No rows returned for this period.'}</div>}</div>
             </article>
           </> : <div className={panel}><div className="flex items-start gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500"/><div><h3 className="text-sm font-semibold">Search Console data is not available</h3><p className="mt-1 text-xs leading-relaxed text-slate-500">{gsc?.error || 'The API did not return Search Console data. Confirm the connected Google account has access to this exact property.'}</p><p className="mt-2 text-[11px] text-slate-400">Property URL must match the Search Console property exactly, including https and trailing slash for URL-prefix properties.</p></div></div></div>}
+        </section>
+
+        <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
+          <div className="flex flex-wrap items-end justify-between gap-2"><div><h2 className="text-sm font-semibold">Technical audit history</h2><p className="mt-1 text-[11px] text-slate-500">Run the existing public-site audit and keep a compact record of its findings in the admin audit log.</p></div><button type="button" onClick={() => void runPublicAudit()} disabled={auditRunning} className="inline-flex h-9 items-center gap-2 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${auditRunning ? 'animate-spin' : ''}`}/>{auditRunning ? 'Running audit…' : 'Run public audit'}</button></div>
+          {auditHistoryError && <p role="alert" className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-600">{auditHistoryError}</p>}
+          <article className={panel}><div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2 pr-3">Audit time</th><th className="pb-2 pr-3">Result</th><th className="pb-2 text-right">Critical</th><th className="pb-2 text-right">Warnings</th><th className="pb-2 text-right">Findings</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{auditHistory.map((item)=><tr key={item.id}><td className="py-2.5 pr-3">{new Date(item.createdAt).toLocaleString()}</td><td className="py-2.5 pr-3"><span className={item.result === 'success' ? 'text-emerald-500' : 'text-rose-500'}>{item.result}</span></td><td className="py-2.5 text-right font-mono tabular-nums">{item.metadata.critical ?? '—'}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.metadata.warning ?? '—'}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.metadata.findings ?? '—'}</td></tr>)}</tbody></table>{!auditHistory.length && <div className="py-7 text-center text-xs text-slate-500">No saved public audits yet. Run an audit to create the first history entry.</div>}</div></article>
         </section>
 
         <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
