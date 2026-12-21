@@ -48,6 +48,7 @@ import {
 } from '../integrations.ts';
 import { getEnvironmentManifest } from '../env.ts';
 import { sendNewContactAlert } from './operations.ts';
+import { getDailyReportSettings, saveDailyReportSettings, sendDailyWebsiteReport } from '../dailyReport.ts';
 
 function cleanStr(val: unknown, max = 500): string {
   return typeof val === 'string' ? val.trim().slice(0, max) : '';
@@ -2202,6 +2203,56 @@ export function createApiRouter(): Router {
     }
   });
 
+  // Daily Website Intelligence Report: owner-only configuration and manual delivery.
+  admin.get('/daily-report', async (req: Request, res: Response) => {
+    try {
+      const settings = await getDailyReportSettings(req.owner!.email);
+      res.json({
+        settings,
+        delivery: {
+          emailConfigured: Boolean(process.env.RESEND_API_KEY?.trim() && process.env.RESEND_FROM_EMAIL?.trim()),
+          cronConfigured: Boolean(process.env.CRON_SECRET?.trim()),
+          whatsappConfigured: Boolean(process.env.WHATSAPP_ACCESS_TOKEN?.trim() && process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() && process.env.WHATSAPP_TO?.trim()),
+          schedule: 'Daily · approximately 09:00 Asia/Kolkata',
+        },
+      });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to load daily report settings.' });
+    }
+  });
+
+  admin.put('/daily-report', async (req: Request, res: Response) => {
+    try {
+      const settings = await saveDailyReportSettings(req.body?.settings, req.owner!.email);
+      recordAuditLog({ actorId: req.owner!.email, action: 'daily_report.settings_update', targetType: 'daily_report', targetId: 'daily_report_config', result: 'success', metadata: { enabled: settings.enabled, recipient: settings.recipient } });
+      res.json({ ok: true, settings });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save daily report settings.' });
+    }
+  });
+
+  admin.post('/daily-report/send', async (req: Request, res: Response) => {
+    try {
+      const result = await sendDailyWebsiteReport(req.owner!.email, true);
+      recordAuditLog({ actorId: req.owner!.email, action: 'daily_report.manual_send', targetType: 'daily_report', targetId: 'daily_report_config', result: result.ok ? 'success' : 'failed' });
+      res.status(result.ok ? 200 : 502).json(result);
+    } catch (err) {
+      res.status(502).json({ ok: false, error: err instanceof Error ? err.message : 'Unable to send daily report.' });
+    }
+  });
+
+  // Vercel Cron entry point. It is deliberately disabled unless CRON_SECRET is configured.
+  router.get('/cron/daily-report', async (req: Request, res: Response) => {
+    const secret = process.env.CRON_SECRET?.trim();
+    if (!secret) { res.status(503).json({ error: 'Daily report cron is not configured: CRON_SECRET is missing.' }); return; }
+    if (req.headers.authorization !== 'Bearer ' + secret) { res.status(401).json({ error: 'Unauthorized cron request.' }); return; }
+    try {
+      const result = await sendDailyWebsiteReport(getOwnerEmail(), false);
+      res.status(result.ok ? 200 : 502).json(result);
+    } catch (err) {
+      res.status(502).json({ ok: false, error: err instanceof Error ? err.message : 'Daily report execution failed.' });
+    }
+  });
   router.use('/admin', admin);
   return router;
 }
