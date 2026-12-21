@@ -1059,6 +1059,7 @@ export async function sendResendEmail(params: {
   to: string;
   subject: string;
   text: string;
+  html?: string;
   replyTo?: string;
 }): Promise<{ ok: true; messageId: string } | { ok: false; status: number; error: string }> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
@@ -1083,6 +1084,7 @@ export async function sendResendEmail(params: {
         reply_to: params.replyTo || process.env.RESEND_INBOX_EMAIL || 'exe.arpan45@gmail.com',
         subject: params.subject,
         text: params.text,
+        ...(params.html ? { html: params.html } : {}),
       }),
     });
     const body = (await resp.json().catch(() => ({}))) as { id?: string; message?: string };
