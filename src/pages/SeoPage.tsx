@@ -15,6 +15,7 @@ interface SeoMonitoringIssue {
   id: string; url: string; page: string; severity: 'critical' | 'warning' | 'info';
   category: string; issue: string; why: string; recommendation: string; source: string;
 }
+interface SeoMonitoringHistoryItem { id: string; auditedAt: string; createdAt: string; issueIds: string[]; issueCount: number; pagesInRegistry: number; }
 interface SeoMonitoringResponse {
   auditedAt: string; publicUrl: string; sourceFetchedAt: string; sourceSha: string | null;
   summary: { total: number; critical: number; warning: number; info: number; pagesScanned: number };
@@ -99,6 +100,8 @@ export const SeoPage: React.FC = () => {
   const [monitoringLoading, setMonitoringLoading] = useState(false);
   const [monitoringError, setMonitoringError] = useState<string | null>(null);
   const [issueFilter, setIssueFilter] = useState<'all' | 'critical' | 'warning' | 'info'>('all');
+  const [monitoringHistory, setMonitoringHistory] = useState<SeoMonitoringHistoryItem[]>([]);
+
 
 
   const load = useCallback(async () => {
@@ -143,6 +146,13 @@ export const SeoPage: React.FC = () => {
   };
 
 
+  const loadMonitoringHistory = useCallback(async () => {
+    try {
+      const result = await apiRequest<{ items: SeoMonitoringHistoryItem[] }>('/api/admin/seo/monitoring/history');
+      setMonitoringHistory(Array.isArray(result.items) ? result.items : []);
+    } catch { setMonitoringHistory([]); }
+  }, []);
+  useEffect(() => { void loadMonitoringHistory(); }, [loadMonitoringHistory]);
   const loadMonitoring = useCallback(async () => {
     setMonitoringLoading(true); setMonitoringError(null);
     try { setMonitoring(await apiRequest<SeoMonitoringResponse>('/api/admin/seo/monitoring')); }
@@ -153,12 +163,17 @@ export const SeoPage: React.FC = () => {
   const runMonitoring = async () => {
     setMonitoringLoading(true); setMonitoringError(null);
     try {
-      await apiRequest('/api/admin/seo/monitoring/run', { method: 'POST', body: JSON.stringify({}) });
+      await apiRequest('/api/admin/seo/monitoring/run', { method: 'POST', body: JSON.stringify({ issues: monitoring?.issues || [] }) });
       setMonitoring(await apiRequest<SeoMonitoringResponse>('/api/admin/seo/monitoring'));
+      await loadMonitoringHistory();
     } catch (err) { setMonitoringError(err instanceof Error ? err.message : 'SEO monitoring scan failed.'); }
     finally { setMonitoringLoading(false); }
   };
   const visibleIssues = (monitoring?.issues || []).filter((item) => issueFilter === 'all' || item.severity === issueFilter);
+  const previousIssueIds = new Set(monitoringHistory[0]?.issueIds || []);
+  const currentIssueIds = new Set((monitoring?.issues || []).map((item) => item.id));
+  const newIssueCount = monitoringHistory.length ? [...currentIssueIds].filter((id) => !previousIssueIds.has(id)).length : 0;
+  const resolvedIssueCount = monitoringHistory.length ? [...previousIssueIds].filter((id) => !currentIssueIds.has(id)).length : 0;
   const gsc = data?.searchConsole;
   const totals = gsc?.totals;
   const searchReady = Boolean(gsc?.configured && !gsc.error && totals);
@@ -293,7 +308,18 @@ export const SeoPage: React.FC = () => {
             <article className={panel}><p className="text-[11px] text-slate-500">Critical</p><p className="mt-2 font-mono text-2xl font-semibold text-rose-500">{number(monitoring.summary.critical)}</p></article>
             <article className={panel}><p className="text-[11px] text-slate-500">Warnings</p><p className="mt-2 font-mono text-2xl font-semibold text-amber-500">{number(monitoring.summary.warning)}</p></article>
             <article className={panel}><p className="text-[11px] text-slate-500">Review suggestions</p><p className="mt-2 font-mono text-2xl font-semibold text-indigo-400">{number(monitoring.summary.info)}</p></article></div>
-            <article className={panel}><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Detected page issues</h3><p className="mt-1 text-[10px] text-slate-500">Last scan: {new Date(monitoring.auditedAt).toLocaleString()} · grouped by page and issue.</p></div>
+                        <article className={panel}>
+              <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Change since previous scan</h3><p className="mt-1 text-[10px] text-slate-500">Compared by stable issue IDs; first scan establishes the baseline.</p></div><span className="text-[10px] text-slate-400">{monitoringHistory.length} saved scans</span></div>
+              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">New findings</p><p className="mt-1 font-mono text-xl font-semibold text-amber-500">{newIssueCount}</p></div>
+                <div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">No longer detected</p><p className="mt-1 font-mono text-xl font-semibold text-emerald-500">{resolvedIssueCount}</p></div>
+                <div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Current findings</p><p className="mt-1 font-mono text-xl font-semibold">{monitoring.summary.total}</p></div>
+                <div className="rounded-lg bg-slate-50 p-3 dark:bg-[#080D18]"><p className="text-[10px] text-slate-500">Saved snapshots</p><p className="mt-1 font-mono text-xl font-semibold">{monitoringHistory.length}</p></div>
+              </div>
+              {monitoringHistory.length > 0 && <p className="mt-3 text-[10px] text-slate-500">Previous baseline: {new Date(monitoringHistory[0].createdAt).toLocaleString()} · {monitoringHistory[0].issueCount} issue IDs captured. “No longer detected” means the current scan did not return that signal; it is not a manual resolution confirmation.</p>}
+              {!monitoringHistory.length && <p className="mt-3 text-[10px] text-slate-500">Run the scan again after the initial baseline to compare changes.</p>}
+            </article>
+<article className={panel}><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Detected page issues</h3><p className="mt-1 text-[10px] text-slate-500">Last scan: {new Date(monitoring.auditedAt).toLocaleString()} · grouped by page and issue.</p></div>
               <div className="flex flex-wrap gap-1">{(["all","critical","warning","info"] as const).map((value)=><button key={value} type="button" onClick={()=>setIssueFilter(value)} aria-pressed={issueFilter===value} className={issueFilter===value ? "rounded-md bg-indigo-600 px-2.5 py-1.5 text-[10px] font-semibold text-white" : "rounded-md border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-500 dark:border-slate-700"}>{value==="all"?"All":value.charAt(0).toUpperCase()+value.slice(1)}</button>)}</div></div>
               <div className="mt-3 space-y-2">{visibleIssues.slice(0,150).map((item)=><div key={item.id} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
                 <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p className="text-xs font-semibold">{item.page}</p><a href={item.url} target="_blank" rel="noreferrer" className="mt-1 block break-all text-[10px] text-indigo-500 hover:underline">{item.url}</a></div><span className={item.severity==="critical" ? "shrink-0 rounded-full bg-rose-500/10 px-2 py-1 text-[10px] font-semibold text-rose-500" : item.severity==="warning" ? "shrink-0 rounded-full bg-amber-500/10 px-2 py-1 text-[10px] font-semibold text-amber-500" : "shrink-0 rounded-full bg-indigo-500/10 px-2 py-1 text-[10px] font-semibold text-indigo-400"}>{item.severity.toUpperCase()}</span></div>
