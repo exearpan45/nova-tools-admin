@@ -1488,6 +1488,22 @@ export function createApiRouter(): Router {
       };
     });
 
+    const guideReports = snapshot.guides.map((guide) => {
+      const matchingUrl = snapshot.sitemapUrls.find((url) => {
+        try { return new URL(url).pathname.replace(/\/$/, '').split('/').includes(guide.slug); }
+        catch { return false; }
+      }) || null;
+      return {
+        slug: guide.slug,
+        title: guide.title,
+        description: guide.description,
+        category: guide.category,
+        readTime: guide.readTime,
+        url: matchingUrl,
+        inSitemap: Boolean(matchingUrl),
+      };
+    });
+
     const duplicateTitles = [...titleCount.entries()]
       .filter(([, slugs]) => slugs.length > 1)
       .map(([title, slugs]) => ({ title, slugs }));
@@ -1504,6 +1520,7 @@ export function createApiRouter(): Router {
       canonicalTagDetected: snapshot.indexHtml.includes('rel="canonical"'),
       openGraphDetected: snapshot.indexHtml.includes('property="og:title"'),
       pageReports,
+      guideReports,
       searchConsole,
       range: { startDate: searchStartDate, endDate: searchEndDate },
       snapshotFetchedAt: snapshot.fetchedAt,
