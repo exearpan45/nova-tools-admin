@@ -43,6 +43,7 @@ import {
   syncCmsPublicationOnNovaGitHub,
   queryGa4Analytics,
   querySearchConsole,
+  inspectSearchConsoleUrl,
   sendResendEmail,
 } from '../integrations.ts';
 import { getEnvironmentManifest } from '../env.ts';
@@ -1438,7 +1439,28 @@ export function createApiRouter(): Router {
   // 8. SEO Control Center & Search Console
   admin.get('/seo', async (req: Request, res: Response) => {
     const range = cleanStr(req.query.range, 20) || '30d';
-    const { startDate, endDate } = resolveDateRange(range);
+    const { startDate, endDate } = resolveDateRange(
+      range,
+      cleanStr(req.query.startDate, 10),
+      cleanStr(req.query.endDate, 10),
+    );
+    const toIsoDate = (value: string): string => {
+      if (value === 'today') return new Date().toISOString().slice(0, 10);
+      const relative = /^(\d+)daysAgo$/.exec(value);
+      if (relative) return new Date(Date.now() - Number(relative[1]) * 86400_000).toISOString().slice(0, 10);
+      return value;
+    };
+    const searchStartDate = toIsoDate(startDate);
+    const searchEndDate = toIsoDate(endDate);
+    const isValidDate = (value: string) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const parsed = new Date(value + 'T00:00:00.000Z');
+      return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+    };
+    if (!isValidDate(searchStartDate) || !isValidDate(searchEndDate) || searchStartDate > searchEndDate) {
+      res.status(400).json({ error: 'Invalid SEO reporting date range.' });
+      return;
+    }
     const snapshot = await getNovaSourceSnapshot(false);
 
     const titleCount = new Map<string, string[]>();
@@ -1467,15 +1489,27 @@ export function createApiRouter(): Router {
       };
     });
 
+    const guideReports = snapshot.guides.map((guide) => {
+      const matchingUrl = snapshot.sitemapUrls.find((url) => {
+        try { return new URL(url).pathname.replace(/\/$/, '').split('/').includes(guide.slug); }
+        catch { return false; }
+      }) || null;
+      return {
+        slug: guide.slug,
+        title: guide.title,
+        description: guide.description,
+        category: guide.category,
+        readTime: guide.readTime,
+        url: matchingUrl,
+        inSitemap: Boolean(matchingUrl),
+      };
+    });
+
     const duplicateTitles = [...titleCount.entries()]
       .filter(([, slugs]) => slugs.length > 1)
       .map(([title, slugs]) => ({ title, slugs }));
 
-    const today = new Date().toISOString().slice(0, 10);
-    const past = new Date(Date.now() - (startDate === '7daysAgo' ? 7 : startDate === '90daysAgo' ? 90 : 30) * 86400_000)
-      .toISOString()
-      .slice(0, 10);
-    const searchConsole = await querySearchConsole(past, today);
+    const searchConsole = await querySearchConsole(searchStartDate, searchEndDate);
 
     res.json({
       publicUrl: snapshot.publicUrl,
@@ -1487,14 +1521,67 @@ export function createApiRouter(): Router {
       canonicalTagDetected: snapshot.indexHtml.includes('rel="canonical"'),
       openGraphDetected: snapshot.indexHtml.includes('property="og:title"'),
       pageReports,
+      guideReports,
       searchConsole,
-      rangeEnd: endDate,
+      range: { startDate: searchStartDate, endDate: searchEndDate },
+      snapshotFetchedAt: snapshot.fetchedAt,
+      sourceSha: snapshot.sourceSha,
+      rangeEnd: searchEndDate,
     });
   });
 
+  admin.post('/seo/inspect-url', async (req: Request, res: Response) => {
+    const url = cleanStr(req.body?.url, 2048);
+    if (!url) {
+      res.status(400).json({ error: 'A page URL is required.' });
+      return;
+    }
+    try {
+      const result = await inspectSearchConsoleUrl(url);
+      res.json({ ok: true, result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'URL inspection failed.';
+      const status = /does not belong|valid absolute|HTTPS|GSC_SITE_URL/i.test(message) ? 400 : 502;
+      res.status(status).json({ ok: false, error: message });
+    }
+  });
+
+  admin.get('/seo/audit-history', (_req: Request, res: Response) => {
+    try {
+      const rows = getDb().prepare(
+        "SELECT id, actor_id, action, target_id, result, safe_metadata, created_at FROM admin_audit_logs WHERE action = ? ORDER BY created_at DESC LIMIT 30"
+      ).all('seo.public_audit') as Array<{
+        id: string; actor_id: string; action: string; target_id: string; result: string; safe_metadata: string; created_at: string;
+      }>;
+      res.json({ items: rows.map((row) => ({
+        id: row.id,
+        actor: row.actor_id,
+        auditedAt: row.target_id,
+        result: row.result,
+        metadata: parseStoredJson(row.safe_metadata, {}),
+        createdAt: row.created_at,
+      })) });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Could not load SEO audit history.' });
+    }
+  });
+
   // 9. Full Public Website Audit
-  admin.get('/audit-public', async (_req: Request, res: Response) => {
+  admin.get('/audit-public', async (req: Request, res: Response) => {
     const audit = await runPublicWebsiteAudit();
+    const auditId = audit.auditedAt;
+    const result = audit.summary.critical > 0 ? 'failed' : 'success';
+    recordAuditLog({
+      actorId: req.owner?.email || 'admin',
+      action: 'seo.public_audit',
+      targetType: 'seo_audit',
+      targetId: auditId,
+      result,
+      metadata: { ...audit.summary, httpStatus: audit.httpStatus, findings: audit.findings.length },
+    });
+    void writeAdminAudit(req.owner?.email || 'admin', 'seo.public_audit', 'seo_audit', auditId, {
+      ...audit.summary, httpStatus: audit.httpStatus, findings: audit.findings.length,
+    }).catch(() => undefined);
     res.json(audit);
   });
 

@@ -3,6 +3,33 @@ import { AlertTriangle, CheckCircle2, RefreshCw, Search, MousePointerClick, Eye,
 import { apiRequest } from '../api/client';
 import { TrendLineChart, HorizontalBarChart } from '../components/Charts';
 
+interface SeoAuditHistoryItem {
+  id: string;
+  actor: string;
+  auditedAt: string;
+  result: string;
+  metadata: { critical?: number; warning?: number; info?: number; pass?: number; httpStatus?: number | null; findings?: number };
+  createdAt: string;
+}
+interface UrlInspectionResponse {
+  inspectedUrl: string;
+  siteUrl: string;
+  inspectionResultLink: string | null;
+  inspectedAt: string;
+  indexStatus: {
+    verdict?: string;
+    coverageState?: string;
+    robotsTxtState?: string;
+    indexingState?: string;
+    lastCrawlTime?: string;
+    pageFetchState?: string;
+    googleCanonical?: string;
+    userCanonical?: string;
+    sitemap?: string[];
+    referringUrls?: string[];
+  } | null;
+  mobileUsability: { verdict?: string; issues?: Array<{ issueType?: string; severity?: string }> } | null;
+}
 interface SeoResponse {
   publicUrl: string;
   sitemapCount: number;
@@ -13,6 +40,7 @@ interface SeoResponse {
   canonicalTagDetected: boolean;
   openGraphDetected: boolean;
   pageReports: Array<{ slug: string; name: string; url: string; seoTitle: string; seoDescription: string; inSitemap: boolean; titleLength: number; descriptionLength: number; hasFaqs: boolean }>;
+  guideReports?: Array<{ slug: string; title: string; description: string; category: string; readTime: string; url: string | null; inSitemap: boolean }>;
   searchConsole: {
     configured: boolean; siteUrl: string; error: string | null;
     totals?: { clicks: number; impressions: number; ctr: number; position: number };
@@ -25,7 +53,7 @@ interface SeoResponse {
   };
 }
 const ranges = ['7d', '30d', '90d'] as const;
-type Range = typeof ranges[number];
+type Range = typeof ranges[number] | 'custom';
 const panel = 'min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800/90 dark:bg-[#0D1322]';
 const number = (n: number) => Number(n || 0).toLocaleString();
 const pct = (n: number) => `${(Number(n || 0) * 100).toFixed(2)}%`;
@@ -46,19 +74,59 @@ export const SeoPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const [range, setRange] = useState<Range>('30d');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
+  const [appliedCustomStart, setAppliedCustomStart] = useState('');
+  const [appliedCustomEnd, setAppliedCustomEnd] = useState('');
   const [activeTable, setActiveTable] = useState<'queries' | 'pages'>('queries');
+  const [inspectionUrl, setInspectionUrl] = useState('');
+  const [inspection, setInspection] = useState<UrlInspectionResponse | null>(null);
+  const [inspectionLoading, setInspectionLoading] = useState(false);
+  const [inspectionError, setInspectionError] = useState<string | null>(null);
+  const [auditHistory, setAuditHistory] = useState<SeoAuditHistoryItem[]>([]);
+  const [auditRunning, setAuditRunning] = useState(false);
+  const [auditHistoryError, setAuditHistoryError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
     try {
-      const result = await apiRequest<SeoResponse>(`/api/admin/seo?range=${range}`);
+      if (range === 'custom' && (!appliedCustomStart || !appliedCustomEnd || appliedCustomStart > appliedCustomEnd)) {
+        setError('Choose a valid custom date range. The start date must not be after the end date.');
+        setLoading(false);
+        return;
+      }
+      const params = new URLSearchParams({ range });
+      if (range === 'custom') { params.set('startDate', appliedCustomStart); params.set('endDate', appliedCustomEnd); }
+      const result = await apiRequest<SeoResponse>(`/api/admin/seo?${params.toString()}`);
       setData(result);
       if (result.searchConsole?.error) setError(result.searchConsole.error);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load SEO diagnostics.');
     } finally { setLoading(false); }
-  }, [range]);
+  }, [range, appliedCustomStart, appliedCustomEnd]);
   useEffect(() => { void load(); }, [load]);
+  const loadAuditHistory = useCallback(async () => {
+    try {
+      const result = await apiRequest<{ items: SeoAuditHistoryItem[] }>('/api/admin/seo/audit-history');
+      setAuditHistory(Array.isArray(result.items) ? result.items : []);
+      setAuditHistoryError(null);
+    } catch (err) {
+      setAuditHistoryError(err instanceof Error ? err.message : 'Unable to load audit history.');
+    }
+  }, []);
+  useEffect(() => { void loadAuditHistory(); }, [loadAuditHistory]);
+  const runPublicAudit = async () => {
+    setAuditRunning(true);
+    setAuditHistoryError(null);
+    try {
+      await apiRequest('/api/admin/audit-public');
+      await loadAuditHistory();
+    } catch (err) {
+      setAuditHistoryError(err instanceof Error ? err.message : 'Public SEO audit failed.');
+    } finally {
+      setAuditRunning(false);
+    }
+  };
 
   const gsc = data?.searchConsole;
   const totals = gsc?.totals;
@@ -66,6 +134,15 @@ export const SeoPage: React.FC = () => {
   const filteredQueries = useMemo(() => (gsc?.queries || []).filter((item) => item.query.toLowerCase().includes(filter.trim().toLowerCase())), [gsc?.queries, filter]);
   const filteredSearchPages = useMemo(() => (gsc?.pages || []).filter((item) => item.page.toLowerCase().includes(filter.trim().toLowerCase())), [gsc?.pages, filter]);
   const filteredSeoPages = useMemo(() => (data?.pageReports || []).filter((item) => [item.slug, item.name, item.seoTitle, item.seoDescription].some((value) => value.toLowerCase().includes(filter.trim().toLowerCase()))), [data?.pageReports, filter]);
+  const filteredSeoGuides = useMemo(() => (data?.guideReports || []).filter((item) => [item.slug, item.title, item.description, item.category].some((value) => value.toLowerCase().includes(filter.trim().toLowerCase()))), [data?.guideReports, filter]);
+
+  const opportunities = useMemo(() => {
+    const pages = gsc?.pages || [];
+    const lowCtr = pages.filter((item) => item.impressions >= 10 && item.ctr < 0.02).sort((a, b) => b.impressions - a.impressions).slice(0, 5);
+    const ranking = pages.filter((item) => item.impressions >= 5 && item.position >= 11 && item.position <= 30).sort((a, b) => b.impressions - a.impressions).slice(0, 5);
+    const metadata = (data?.pageReports || []).filter((item) => !item.seoDescription.trim() || item.titleLength < 20 || item.descriptionLength < 60).slice(0, 5);
+    return { lowCtr, ranking, metadata };
+  }, [gsc?.pages, data?.pageReports]);
 
   const metrics = [
     { label: 'Organic clicks', value: number(totals?.clicks || 0), icon: MousePointerClick, hint: 'Visits from Google Search' },
@@ -79,6 +156,24 @@ export const SeoPage: React.FC = () => {
     { label: 'Structured data', ok: Boolean(data?.structuredDataDetected), detail: 'JSON-LD detected in homepage HTML' },
     { label: 'robots.txt available', ok: Boolean(data?.robotsTxt?.trim()), detail: 'Robots directives returned' },
   ];
+  const inspectUrl = async () => {
+    setInspectionLoading(true);
+    setInspectionError(null);
+    setInspection(null);
+    try {
+      const response = await apiRequest<{ ok: boolean; result?: UrlInspectionResponse; error?: string }>('/api/admin/seo/inspect-url', {
+        method: 'POST',
+        body: JSON.stringify({ url: inspectionUrl.trim() }),
+      });
+      if (!response.result) throw new Error(response.error || 'Google returned no inspection result.');
+      setInspection(response.result);
+    } catch (err) {
+      setInspectionError(err instanceof Error ? err.message : 'URL inspection failed.');
+    } finally {
+      setInspectionLoading(false);
+    }
+  };
+
   const exportAll = () => {
     if (!data) return;
     const rows: Array<Record<string, string | number | boolean>> = [];
@@ -95,7 +190,8 @@ export const SeoPage: React.FC = () => {
       <header className="flex min-w-0 flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h1 className="text-xl font-semibold tracking-tight">SEO & Search Console</h1><span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${searchReady ? 'bg-emerald-500/10 text-emerald-500' : 'bg-amber-500/10 text-amber-500'}`}>{searchReady ? 'SEARCH CONSOLE CONNECTED' : 'SEARCH DATA UNAVAILABLE'}</span></div><p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500 dark:text-slate-400">Google organic search performance, keyword visibility, page discovery and technical SEO diagnostics for NOVA Tools.</p><p className="mt-1 break-all text-[11px] text-slate-400">Property: {gsc?.siteUrl || data?.publicUrl || 'Not detected'}</p></div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-[#0D1322]">{ranges.map((item) => <button key={item} type="button" onClick={() => setRange(item)} aria-pressed={range === item} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${range === item ? 'bg-white text-slate-900 shadow-sm dark:bg-indigo-600 dark:text-white' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'}`}>{item.toUpperCase()}</button>)}</div>
+          <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-[#0D1322]">{ranges.map((item) => <button key={item} type="button" onClick={() => setRange(item)} aria-pressed={range === item} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${range === item ? 'bg-white text-slate-900 shadow-sm dark:bg-indigo-600 dark:text-white' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'}`}>{item.toUpperCase()}</button>)}<button type="button" onClick={() => setRange('custom')} aria-pressed={range === 'custom'} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${range === 'custom' ? 'bg-white text-slate-900 shadow-sm dark:bg-indigo-600 dark:text-white' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'}`}>CUSTOM</button></div>
+          {range === 'custom' && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-800"><label className="text-[10px] text-slate-500">From <input type="date" value={customStart} onChange={(event) => setCustomStart(event.target.value)} className="ml-1 h-8 rounded-md border border-slate-200 bg-transparent px-2 text-xs dark:border-slate-700"/></label><label className="text-[10px] text-slate-500">To <input type="date" value={customEnd} onChange={(event) => setCustomEnd(event.target.value)} className="ml-1 h-8 rounded-md border border-slate-200 bg-transparent px-2 text-xs dark:border-slate-700"/></label><button type="button" onClick={() => { setAppliedCustomStart(customStart); setAppliedCustomEnd(customEnd); }} disabled={loading || !customStart || !customEnd || customStart > customEnd} className="h-8 rounded-md bg-indigo-600 px-3 text-xs font-semibold text-white disabled:opacity-50">Apply</button></div>}
           {data && <button type="button" onClick={exportAll} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium dark:border-slate-800 dark:bg-[#0D1322]"><Download className="h-3.5 w-3.5"/> Export CSV</button>}
           <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium disabled:opacity-60 dark:border-slate-800 dark:bg-[#0D1322]"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}/> Refresh</button>
         </div>
@@ -105,7 +201,7 @@ export const SeoPage: React.FC = () => {
       {!data && loading && <div className={panel}><div className="h-4 w-44 animate-pulse rounded bg-slate-200 dark:bg-slate-800"/><div className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-4">{[1,2,3,4].map((n)=><div key={n} className="h-24 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-800/60"/>)}</div></div>}
       {data && <>
         <section className="space-y-3">
-          <div className="flex flex-wrap items-end justify-between gap-2"><div><h2 className="text-sm font-semibold">Search performance</h2><p className="mt-1 text-[11px] text-slate-500">Last {range} · Google reporting can be delayed by a few days</p></div><span className="text-[10px] text-slate-400">Source: Google Search Console API</span></div>
+          <div className="flex flex-wrap items-end justify-between gap-2"><div><h2 className="text-sm font-semibold">Search performance</h2><p className="mt-1 text-[11px] text-slate-500">{range === 'custom' ? (appliedCustomStart && appliedCustomEnd ? `${appliedCustomStart} to ${appliedCustomEnd}` : 'Choose a date range and apply') : `Last ${range}`} · Google reporting can be delayed by a few days</p></div><span className="text-[10px] text-slate-400">Source: Google Search Console API</span></div>
           {searchReady ? <>
             {!!gsc?.reportWarnings?.length && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200"><p className="font-semibold">Some optional reports could not be loaded</p><ul className="mt-1 list-inside list-disc">{gsc.reportWarnings.map((warning)=><li key={warning} className="break-words">{warning}</li>)}</ul></div>}
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{metrics.map(({label,value,icon:Icon,hint})=><article key={label} className={panel}><div className="flex items-center justify-between gap-2 text-xs text-slate-500"><span>{label}</span><Icon className="h-4 w-4 shrink-0 text-indigo-400"/></div><div className="mt-3 font-mono text-2xl font-semibold tabular-nums">{value}</div><p className="mt-1 text-[10px] text-slate-400">{hint}</p></article>)}</div>
@@ -122,10 +218,54 @@ export const SeoPage: React.FC = () => {
         </section>
 
         <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
+          <div className="flex flex-wrap items-end justify-between gap-2"><div><h2 className="text-sm font-semibold">Technical audit history</h2><p className="mt-1 text-[11px] text-slate-500">Run the existing public-site audit and keep a compact record of its findings in the admin audit log.</p></div><button type="button" onClick={() => void runPublicAudit()} disabled={auditRunning} className="inline-flex h-9 items-center gap-2 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${auditRunning ? 'animate-spin' : ''}`}/>{auditRunning ? 'Running audit…' : 'Run public audit'}</button></div>
+          {auditHistoryError && <p role="alert" className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-600">{auditHistoryError}</p>}
+          <article className={panel}><div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2 pr-3">Audit time</th><th className="pb-2 pr-3">Result</th><th className="pb-2 text-right">Critical</th><th className="pb-2 text-right">Warnings</th><th className="pb-2 text-right">Findings</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{auditHistory.map((item)=><tr key={item.id}><td className="py-2.5 pr-3">{new Date(item.createdAt).toLocaleString()}</td><td className="py-2.5 pr-3"><span className={item.result === 'success' ? 'text-emerald-500' : 'text-rose-500'}>{item.result}</span></td><td className="py-2.5 text-right font-mono tabular-nums">{item.metadata.critical ?? '—'}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.metadata.warning ?? '—'}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.metadata.findings ?? '—'}</td></tr>)}</tbody></table>{!auditHistory.length && <div className="py-7 text-center text-xs text-slate-500">No saved public audits yet. Run an audit to create the first history entry.</div>}</div></article>
+        </section>
+
+        <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
+          <div><h2 className="text-sm font-semibold">Google URL Inspection</h2><p className="mt-1 text-[11px] text-slate-500">Request the latest available inspection result from Google's Search Console URL Inspection API. This does not request indexing or force a recrawl.</p></div>
+          <article className={panel}>
+            <form onSubmit={(event) => { event.preventDefault(); void inspectUrl(); }} className="flex flex-col gap-2 sm:flex-row">
+              <input type="url" required value={inspectionUrl} onChange={(event) => setInspectionUrl(event.target.value)} placeholder="https://nova-tools-dun.vercel.app/tools/..." className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs outline-none focus:border-indigo-500 dark:border-slate-800 dark:bg-[#080D18]"/>
+              <button type="submit" disabled={inspectionLoading || !inspectionUrl.trim()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 text-xs font-semibold text-white disabled:opacity-50"><FileSearch className={`h-3.5 w-3.5 ${inspectionLoading ? 'animate-pulse' : ''}`}/>{inspectionLoading ? 'Inspecting…' : 'Inspect URL'}</button>
+            </form>
+            {inspectionError && <p role="alert" className="mt-3 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-600">{inspectionError}</p>}
+            {inspection && <div className="mt-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0"><p className="truncate text-xs font-semibold">{inspection.indexStatus?.verdict || 'No verdict returned'}</p><p className="mt-1 truncate text-[10px] text-slate-500">{inspection.inspectedUrl}</p></div>{inspection.inspectionResultLink && <a href={inspection.inspectionResultLink} target="_blank" rel="noreferrer" className="text-[11px] text-indigo-500 hover:underline">Open in Search Console</a>}</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {[
+                  ['Coverage', inspection.indexStatus?.coverageState],
+                  ['Indexing state', inspection.indexStatus?.indexingState],
+                  ['Robots.txt', inspection.indexStatus?.robotsTxtState],
+                  ['Page fetch', inspection.indexStatus?.pageFetchState],
+                  ['Google canonical', inspection.indexStatus?.googleCanonical],
+                  ['User canonical', inspection.indexStatus?.userCanonical],
+                  ['Last crawl', inspection.indexStatus?.lastCrawlTime ? new Date(inspection.indexStatus.lastCrawlTime).toLocaleString() : undefined],
+                  ['Mobile usability', inspection.mobileUsability?.verdict],
+                ].map(([label, value]) => <div key={label} className="min-w-0 rounded-lg border border-slate-100 p-3 dark:border-slate-800"><p className="text-[10px] text-slate-500">{label}</p><p className="mt-1 break-words text-[11px] font-medium">{value || 'Not returned'}</p></div>)}
+              </div>
+              {!!inspection.indexStatus?.sitemap?.length && <div><p className="text-[10px] font-semibold text-slate-500">Sitemaps</p><ul className="mt-1 space-y-1 text-[10px] text-slate-500">{inspection.indexStatus.sitemap.map((item)=><li key={item} className="break-all">{item}</li>)}</ul></div>}
+              <p className="text-[10px] text-slate-400">Inspection result received {new Date(inspection.inspectedAt).toLocaleString()}. Google may return cached inspection data.</p>
+            </div>}
+          </article>
+        </section>
+
+        <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
+          <div><h2 className="text-sm font-semibold">SEO opportunities</h2><p className="mt-1 text-[11px] text-slate-500">Prioritized signals derived from the selected Search Console period and current page registry. These are review suggestions, not automatic edits.</p></div>
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+            <article className={panel}><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Review low-CTR pages</h3><span className="rounded-full bg-amber-500/10 px-2 py-1 text-[10px] text-amber-500">{opportunities.lowCtr.length} found</span></div><p className="mt-1 text-[10px] text-slate-500">Pages with at least 10 impressions and CTR below 2%.</p><ul className="mt-3 space-y-2">{opportunities.lowCtr.map((item)=><li key={item.page} className="min-w-0 border-t border-slate-100 pt-2 dark:border-slate-800"><a href={item.page} target="_blank" rel="noreferrer" className="block truncate text-[11px] font-medium text-indigo-500 hover:underline">{item.page.replace(data?.publicUrl || '', '') || item.page}</a><p className="mt-1 text-[10px] text-slate-500">{number(item.impressions)} impressions · {pct(item.ctr)} CTR · position {item.position.toFixed(1)}</p></li>)}</ul>{!opportunities.lowCtr.length && <p className="mt-3 text-[11px] text-slate-500">No matching pages in this period.</p>}</article>
+            <article className={panel}><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Ranking improvement candidates</h3><span className="rounded-full bg-indigo-500/10 px-2 py-1 text-[10px] text-indigo-400">{opportunities.ranking.length} found</span></div><p className="mt-1 text-[10px] text-slate-500">Pages averaging positions 11–30 with search impressions.</p><ul className="mt-3 space-y-2">{opportunities.ranking.map((item)=><li key={item.page} className="min-w-0 border-t border-slate-100 pt-2 dark:border-slate-800"><a href={item.page} target="_blank" rel="noreferrer" className="block truncate text-[11px] font-medium text-indigo-500 hover:underline">{item.page.replace(data?.publicUrl || '', '') || item.page}</a><p className="mt-1 text-[10px] text-slate-500">{number(item.impressions)} impressions · position {item.position.toFixed(1)}</p></li>)}</ul>{!opportunities.ranking.length && <p className="mt-3 text-[11px] text-slate-500">No matching pages in this period.</p>}</article>
+            <article className={panel}><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Metadata review queue</h3><span className="rounded-full bg-amber-500/10 px-2 py-1 text-[10px] text-amber-500">{opportunities.metadata.length} shown</span></div><p className="mt-1 text-[10px] text-slate-500">Registry pages with missing or unusually short metadata. Review before changing.</p><ul className="mt-3 space-y-2">{opportunities.metadata.map((item)=><li key={item.slug} className="min-w-0 border-t border-slate-100 pt-2"><a href={item.url} target="_blank" rel="noreferrer" className="block truncate text-[11px] font-medium text-indigo-500 hover:underline">{item.name}</a><p className="mt-1 text-[10px] text-slate-500">Title: {item.titleLength} chars · Description: {item.descriptionLength} chars</p></li>)}</ul>{!opportunities.metadata.length && <p className="mt-3 text-[11px] text-slate-500">No obvious metadata gaps in the current registry snapshot.</p>}</article>
+          </div>
+        </section>
+
+        <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
           <div className="flex items-end justify-between gap-3"><div><h2 className="text-sm font-semibold">Technical SEO diagnostics</h2><p className="mt-1 text-xs text-slate-500">Registry and homepage checks; these are diagnostics, not a guarantee of Google indexing.</p></div><span className="text-[10px] text-slate-400">{data.pageReports.length} tool pages scanned</span></div>
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4"><article className={panel}><div className="text-xs text-slate-500">Sitemap URLs</div><div className="mt-2 font-mono text-2xl font-semibold">{number(data.sitemapCount)}</div></article><article className={panel}><div className="text-xs text-slate-500">Duplicate SEO titles</div><div className="mt-2 font-mono text-2xl font-semibold">{number(data.duplicateTitles.length)}</div></article><article className={panel}><div className="text-xs text-slate-500">Missing descriptions</div><div className="mt-2 font-mono text-2xl font-semibold">{number(data.missingDescriptions.length)}</div></article><article className={panel}><div className="text-xs text-slate-500">Pages missing sitemap</div><div className="mt-2 font-mono text-2xl font-semibold">{number(data.pageReports.filter((item)=>!item.inSitemap).length)}</div></article></div>
           <article className={panel}><div className="mb-3 flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-indigo-400"/><h3 className="text-sm font-semibold">Technical checks</h3></div><div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{technicalChecks.map((item)=><div key={item.label} className="flex min-w-0 items-start gap-2 rounded-lg border border-slate-100 p-3 dark:border-slate-800"><span className="mt-0.5">{item.ok?<CheckCircle2 className="h-4 w-4 text-emerald-500"/>:<AlertTriangle className="h-4 w-4 text-amber-500"/>}</span><div className="min-w-0"><p className="text-xs font-medium">{item.label}</p><p className="mt-1 text-[10px] text-slate-500">{item.detail}</p></div><span className={`ml-auto shrink-0 text-[10px] ${item.ok?'text-emerald-500':'text-amber-500'}`}>{item.ok?'Detected':'Not detected'}</span></div>)}</div></article>
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2"><article className={panel}><h3 className="mb-3 text-sm font-semibold">robots.txt</h3><pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] leading-relaxed dark:border-slate-800 dark:bg-[#080D18]">{data.robotsTxt || 'robots.txt content was not returned.'}</pre><a href={`${data.publicUrl.replace(/\/$/,'')}/robots.txt`} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1 text-[11px] text-indigo-500">Open robots.txt <ExternalLink className="h-3 w-3"/></a></article><article className={panel}><h3 className="mb-3 text-sm font-semibold">SEO audit notes</h3><ul className="space-y-2 text-xs leading-relaxed text-slate-500"><li>• Sitemap coverage is compared with the current tool registry snapshot.</li><li>• Duplicate title checks are based on effective registry SEO titles.</li><li>• Homepage metadata checks do not confirm every route has valid metadata.</li><li>• Search Console can omit anonymized queries and recently collected data.</li></ul><a href={`${data.publicUrl.replace(/\/$/,'')}/sitemap.xml`} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1 text-[11px] text-indigo-500">Open sitemap <ExternalLink className="h-3 w-3"/></a></article></div>
+          <article className={panel}><div className="mb-3"><h3 className="text-sm font-semibold">Guide page inventory</h3><p className="mt-1 text-[11px] text-slate-500">Guides from the live registry, matched against actual sitemap URLs where available.</p></div><div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2 pr-3">Guide</th><th className="pb-2 pr-3">Category</th><th className="pb-2 pr-3">Reading time</th><th className="pb-2 text-right">Sitemap</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{filteredSeoGuides.map((item)=><tr key={item.slug}><td className="max-w-[320px] py-2.5 pr-3"><div className="truncate font-medium">{item.title}</div>{item.url ? <a href={item.url} target="_blank" rel="noreferrer" className="truncate font-mono text-[10px] text-indigo-500 hover:underline">{new URL(item.url).pathname}</a> : <div className="truncate font-mono text-[10px] text-slate-500">{item.slug} · URL not found in sitemap</div>}</td><td className="py-2.5 pr-3">{item.category}</td><td className="py-2.5 pr-3">{item.readTime}</td><td className="py-2.5 text-right">{item.inSitemap?<span className="text-emerald-500">Included</span>:<span className="text-amber-500">Not found</span>}</td></tr>)}</tbody></table>{!filteredSeoGuides.length&&<div className="py-7 text-center text-xs text-slate-500">No guide records returned by the registry.</div>}</div></article>
           <article className={panel}><div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><div><h3 className="text-sm font-semibold">Page-level SEO inspection</h3><p className="mt-1 text-[11px] text-slate-500">Search by tool name, route, title or description.</p></div><div className="relative"><Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400"/><input type="search" value={filter} onChange={(event)=>setFilter(event.target.value)} placeholder="Filter SEO pages..." className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs sm:w-64 dark:border-slate-800 dark:bg-[#080D18]"/></div></div><div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-slate-500"><tr><th className="pb-2 pr-3">Tool / route</th><th className="pb-2 pr-3">SEO title</th><th className="pb-2 text-right">Title</th><th className="pb-2 text-right">Description</th><th className="pb-2 text-right">Sitemap</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{filteredSeoPages.slice(0,100).map((item)=><tr key={item.slug}><td className="max-w-[190px] py-2.5 pr-3"><div className="truncate font-medium">{item.name}</div><div className="truncate font-mono text-[10px] text-slate-500">/tools/{item.slug}</div></td><td className="max-w-[300px] truncate py-2.5 pr-3" title={item.seoTitle}>{item.seoTitle}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.titleLength}</td><td className="py-2.5 text-right font-mono tabular-nums">{item.descriptionLength}</td><td className="py-2.5 text-right">{item.inSitemap?<span className="text-emerald-500">Included</span>:<span className="text-amber-500">Missing</span>}</td></tr>)}</tbody></table>{!filteredSeoPages.length&&<div className="py-7 text-center text-xs text-slate-500">No SEO pages match this filter.</div>}</div><p className="mt-3 text-[10px] text-slate-400">Showing up to 100 matching pages. CSV export includes the complete page report returned by the API.</p></article>
         </section>
       </>}
