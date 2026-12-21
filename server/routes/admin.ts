@@ -1585,10 +1585,28 @@ export function createApiRouter(): Router {
   admin.post('/seo/monitoring/run', async (req: Request, res: Response) => {
     try {
       const snapshot = await getNovaSourceSnapshot(true);
-      recordAuditLog({ actorId: req.owner?.email || 'admin', action: 'seo.monitoring_run', targetType: 'seo_monitoring', targetId: new Date().toISOString(), result: 'success', metadata: { sourceSha: snapshot.sourceSha, pagesInRegistry: snapshot.tools.length, guidesInRegistry: snapshot.guides.length } });
-      res.json({ ok: true, message: 'Monitoring run recorded. Refresh the issue centre for the latest findings.' });
+      const submittedIssues = Array.isArray(req.body?.issues) ? req.body.issues.slice(0, 500) : [];
+      const issueIds = submittedIssues.map((item: unknown) => {
+        if (!item || typeof item !== 'object') return '';
+        const id = (item as { id?: unknown }).id;
+        return typeof id === 'string' ? id.slice(0, 300) : '';
+      }).filter(Boolean);
+      recordAuditLog({ actorId: req.owner?.email || 'admin', action: 'seo.monitoring_run', targetType: 'seo_monitoring', targetId: new Date().toISOString(), result: 'success', metadata: { sourceSha: snapshot.sourceSha, pagesInRegistry: snapshot.tools.length, guidesInRegistry: snapshot.guides.length, issueIds, issueCount: issueIds.length } });
+      res.json({ ok: true, message: 'Previous scan snapshot saved and live monitoring refreshed.' });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to record monitoring run.' });
+    }
+  });
+
+  admin.get('/seo/monitoring/history', (_req: Request, res: Response) => {
+    try {
+      const rows = getDb().prepare("SELECT id, target_id, safe_metadata, created_at FROM admin_audit_logs WHERE action = ? ORDER BY created_at DESC LIMIT 10").all('seo.monitoring_run') as Array<{ id: string; target_id: string; safe_metadata: string; created_at: string }>;
+      res.json({ items: rows.map((row) => {
+        const metadata = parseStoredJson<Record<string, unknown>>(row.safe_metadata, {});
+        return { id: row.id, auditedAt: row.target_id, createdAt: row.created_at, issueIds: Array.isArray(metadata.issueIds) ? metadata.issueIds.filter((id): id is string => typeof id === 'string') : [], issueCount: Number(metadata.issueCount || 0), pagesInRegistry: Number(metadata.pagesInRegistry || 0) };
+      }) });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Could not load monitoring history.' });
     }
   });
 
