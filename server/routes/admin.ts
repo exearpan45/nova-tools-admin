@@ -1629,6 +1629,52 @@ export function createApiRouter(): Router {
     }
   });
 
+  // SEO Monitoring 5.0: inspect rendered HTML metadata for a bounded same-origin sample.
+  admin.get('/seo/monitoring/technical-check', async (_req: Request, res: Response) => {
+    try {
+      const snapshot = await getNovaSourceSnapshot(false);
+      const origin = new URL(snapshot.publicUrl).origin;
+      const urls = [...new Set(snapshot.sitemapUrls)].filter((value) => {
+        try { return new URL(value).origin === origin && new URL(value).protocol === 'https:'; }
+        catch { return false; }
+      }).slice(0, 10);
+      const results = await Promise.all(urls.map(async (url) => {
+        const started = Date.now();
+        try {
+          const response = await fetch(url, { method: 'GET', redirect: 'follow', signal: AbortSignal.timeout(5000), headers: { 'User-Agent': 'NOVA-SEO-Monitor/5.0', Accept: 'text/html' } });
+          const finalUrl = response.url || url;
+          if (new URL(finalUrl).origin !== origin) return { url, status: response.status, durationMs: Date.now() - started, finalUrl, title: '', description: '', canonical: '', robots: '', h1Count: 0, issues: ['Redirected outside the NOVA website'] };
+          const contentType = response.headers.get('content-type') || '';
+          const html = contentType.includes('text/html') ? (await response.text()).slice(0, 350_000) : '';
+          const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() || '';
+          const description = html.match(/<meta\b(?=[^>]*\bname\s*=\s*["']description["'])(?=[^>]*\bcontent\s*=\s*["']([^"']*)["'])[^>]*>/i)?.[1]?.trim() || '';
+          const canonical = html.match(/<link\b(?=[^>]*\brel\s*=\s*["']canonical["'])(?=[^>]*\bhref\s*=\s*["']([^"']+)["'])[^>]*>/i)?.[1]?.trim() || '';
+          const robots = html.match(/<meta\b(?=[^>]*\bname\s*=\s*["']robots["'])(?=[^>]*\bcontent\s*=\s*["']([^"']*)["'])[^>]*>/i)?.[1]?.trim() || '';
+          const h1Count = (html.match(/<h1\b/gi) || []).length;
+          const issues: string[] = [];
+          if (!response.ok) issues.push(`HTTP ${response.status}`);
+          if (!contentType.includes('text/html')) issues.push('Response is not HTML');
+          else {
+            if (!title) issues.push('Missing HTML title');
+            if (!description) issues.push('Missing meta description');
+            if (!canonical) issues.push('Missing canonical link');
+            else { try { if (new URL(canonical, finalUrl).origin !== origin) issues.push('Canonical points outside the NOVA website'); } catch { issues.push('Invalid canonical URL'); } }
+            if (/\bnoindex\b/i.test(robots)) issues.push('Robots meta contains noindex');
+            if (h1Count === 0) issues.push('No H1 heading detected');
+            if (h1Count > 1) issues.push(`Multiple H1 headings detected (${h1Count})`);
+          }
+          return { url, status: response.status, durationMs: Date.now() - started, finalUrl, title: title.slice(0, 180), description: description.slice(0, 260), canonical, robots, h1Count, issues };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Request failed';
+          return { url, status: null, durationMs: Date.now() - started, finalUrl: url, title: '', description: '', canonical: '', robots: '', h1Count: 0, issues: [/timeout|abort/i.test(message) ? 'Request timed out after 5 seconds' : message.slice(0, 180)] };
+        }
+      }));
+      res.json({ checkedAt: new Date().toISOString(), checked: results.length, pagesWithIssues: results.filter((item) => item.issues.length).length, results, limitations: ['This is a bounded sample of up to 10 sitemap pages, not a full-site crawl.', 'Metadata is inspected in the server-returned HTML; JavaScript-rendered changes are not evaluated.', 'A missing canonical is reported as a review item; some sites intentionally omit canonical tags.'] });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Technical SEO checks failed.' });
+    }
+  });
+
   admin.post('/seo/monitoring/run', async (req: Request, res: Response) => {
     try {
       const snapshot = await getNovaSourceSnapshot(true);
