@@ -1681,7 +1681,7 @@ export function createApiRouter(): Router {
     try {
       const snapshot = await getNovaSourceSnapshot(true);
       const submittedIssues = Array.isArray(req.body?.issues) ? req.body.issues.slice(0, 500) : [];
-      const normalizedIssues = submittedIssues.filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+      const normalizedIssues: Array<Record<string, unknown>> = submittedIssues.filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
       const issueIds = normalizedIssues.map((item) => typeof item.id === 'string' ? item.id.slice(0, 300) : '').filter(Boolean);
       const criticalCount = normalizedIssues.filter((item) => item.severity === 'critical').length;
       const warningCount = normalizedIssues.filter((item) => item.severity === 'warning').length;
@@ -1885,6 +1885,7 @@ export function createApiRouter(): Router {
           text: cleanStr(incoming.announcementBanner?.text, 240),
           linkUrl: cleanStr(incoming.announcementBanner?.linkUrl, 200),
         },
+        homepageContentFeedEnabled: incoming.homepageContentFeedEnabled === true,
         maintenanceMode: Boolean(incoming.maintenanceMode),
         defaultTheme: ['dark', 'light', 'system'].includes(incoming.defaultTheme) ? incoming.defaultTheme : 'dark',
         featureFlags: {
@@ -1903,6 +1904,7 @@ export function createApiRouter(): Router {
         contactEmail: sanitized.contactEmail,
         githubRepoUrl: sanitized.githubRepoUrl,
         announcementBanner: sanitized.announcementBanner,
+        homepageContentFeedEnabled: sanitized.homepageContentFeedEnabled,
         maintenanceMode: sanitized.maintenanceMode,
         defaultTheme: sanitized.defaultTheme,
         featureFlags: sanitized.featureFlags,

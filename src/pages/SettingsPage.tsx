@@ -10,6 +10,7 @@ interface SiteSettings {
   contactEmail: string;
   githubRepoUrl: string;
   announcementBanner: { enabled: boolean; text: string; linkUrl: string };
+  homepageContentFeedEnabled: boolean;
   maintenanceMode: boolean;
   defaultTheme: 'dark' | 'light' | 'system';
   featureFlags: {
@@ -208,6 +209,21 @@ export const SettingsPage: React.FC = () => {
             }
             className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070B14]"
           />
+        </div>
+
+        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <div>
+            <div className="font-semibold">Homepage Content Visibility</div>
+            <p className="mt-1 text-[11px] text-slate-500">Choose whether the public homepage displays the CMS updates feed. It is hidden by default; published content remains available on the Changelog page.</p>
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.homepageContentFeedEnabled === true}
+              onChange={(e) => setSettings({ ...settings, homepageContentFeedEnabled: e.target.checked })}
+            />
+            <span>Show Latest from NOVA on the homepage</span>
+          </label>
         </div>
 
         <div className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3">
