@@ -1885,6 +1885,7 @@ export function createApiRouter(): Router {
           text: cleanStr(incoming.announcementBanner?.text, 240),
           linkUrl: cleanStr(incoming.announcementBanner?.linkUrl, 200),
         },
+        homepageContentFeedEnabled: incoming.homepageContentFeedEnabled === true,
         maintenanceMode: Boolean(incoming.maintenanceMode),
         defaultTheme: ['dark', 'light', 'system'].includes(incoming.defaultTheme) ? incoming.defaultTheme : 'dark',
         featureFlags: {
@@ -1903,6 +1904,7 @@ export function createApiRouter(): Router {
         contactEmail: sanitized.contactEmail,
         githubRepoUrl: sanitized.githubRepoUrl,
         announcementBanner: sanitized.announcementBanner,
+        homepageContentFeedEnabled: sanitized.homepageContentFeedEnabled,
         maintenanceMode: sanitized.maintenanceMode,
         defaultTheme: sanitized.defaultTheme,
         featureFlags: sanitized.featureFlags,
