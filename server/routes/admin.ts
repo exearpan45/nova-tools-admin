@@ -1681,7 +1681,7 @@ export function createApiRouter(): Router {
     try {
       const snapshot = await getNovaSourceSnapshot(true);
       const submittedIssues = Array.isArray(req.body?.issues) ? req.body.issues.slice(0, 500) : [];
-      const normalizedIssues = submittedIssues.filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+      const normalizedIssues: Array<Record<string, unknown>> = submittedIssues.filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
       const issueIds = normalizedIssues.map((item) => typeof item.id === 'string' ? item.id.slice(0, 300) : '').filter(Boolean);
       const criticalCount = normalizedIssues.filter((item) => item.severity === 'critical').length;
       const warningCount = normalizedIssues.filter((item) => item.severity === 'warning').length;
