@@ -207,27 +207,63 @@ function renderReportHtml(sections: string[], siteUrl: string, reportDate: strin
     } else if (line.trim()) current.lines.push(line);
   }
   if (current.lines.length) groups.push(current);
-  const descriptions: Record<string, string> = {
-    'GOOGLE ANALYTICS 4': 'How visitors used your website during the reporting period. Users are people, sessions are visits, and page views count pages opened.',
-    'GOOGLE SEARCH CONSOLE / SEO PERFORMANCE': 'How your website appeared in Google Search. Impressions are appearances, clicks are visits from Google, CTR is the click rate, and average position is the average ranking position.',
-    'BUGS, CRASHES & ADMIN ERRORS (last 7 days)': 'Warnings and errors recorded by NOVA Admin in the last 7 days. This is not a complete record of every visitor-side browser crash.',
-    'PUBLIC WEBSITE AVAILABILITY': 'A live check of the homepage, robots.txt and sitemap.xml when this email was created. Response time is shown in milliseconds (ms).',
-    'DEPLOYMENT STATUS': 'The latest deployment information available from Vercel. READY means the deployment completed; it does not by itself prove every page works correctly.',
-  };
-  const cards = groups.map((group) => {
-    const description = descriptions[group.title] || 'Details collected from the connected website services.';
-    const rows = group.lines.map((line) => {
-      const safe = escapeHtml(line);
-      const isIssue = /\b(ISSUE|ERROR|CRITICAL|WARNING|FAILED|UNAVAILABLE)\b/i.test(line);
-      const isPass = /^PASS\b/i.test(line);
-      const color = isIssue ? '#fca5a5' : isPass ? '#86efac' : '#cbd5e1';
-      return '<tr><td style="padding-top:7px;padding-bottom:7px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.65;color:' + color + ';border-bottom:1px solid #263247;">' + safe + '</td></tr>';
-    }).join('');
-    return '<tr><td style="padding-top:10px;padding-bottom:10px;"><table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#111c30;border:1px solid #263247;border-radius:12px;"><tr><td style="padding:15px 16px 5px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;font-weight:bold;letter-spacing:1px;color:#a5b4fc;">' + escapeHtml(group.title) + '</td></tr><tr><td style="padding:3px 16px 9px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.65;color:#94a3b8;">' + escapeHtml(description) + '</td></tr><tr><td style="padding-left:16px;padding-right:16px;padding-bottom:12px;"><table width="100%" cellpadding="0" cellspacing="0" border="0">' + rows + '</table></td></tr></table></td></tr>';
-  }).join('');
-  return '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="X-UA-Compatible" content="IE=edge"></head><body style="margin:0;padding:0;background-color:#080d18;"><table width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#080d18" style="background-color:#080d18;"><tr><td align="center" style="padding:24px 12px;"><table width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:620px;"><tr><td style="padding:24px 22px;background-color:#111c30;border:1px solid #263247;border-radius:16px 16px 0 0;"><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.5;font-weight:bold;letter-spacing:2px;color:#a5b4fc;">NOVA TOOLS · OPERATIONS BRIEF</p><h1 style="margin:10px 0 7px;font-family:Arial,Helvetica,sans-serif;font-size:25px;line-height:1.25;color:#f8fafc;">Daily Website Intelligence</h1><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#cbd5e1;">' + escapeHtml(reportDate) + ' · Prepared automatically by NOVA Admin</p><p style="margin:17px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#94a3b8;">Website: <a href="' + escapeHtml(siteUrl) + '" style="color:#a5b4fc;text-decoration:none;">' + escapeHtml(siteUrl) + '</a></p></td></tr>' + '<tr><td style="padding:14px 0 4px;"><table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#17243a;border:1px solid #334155;border-radius:12px;"><tr><td style="padding:14px 16px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.7;color:#dbeafe;"><strong style="color:#f8fafc;">How to use this report</strong><br>Start with any red ISSUE or ERROR item. Green PASS means that particular check succeeded. If a section says unavailable, its data could not be retrieved; it does not mean the value was zero. Review the explanations under each heading for what the numbers mean.</td></tr></table></td></tr>' + cards + '<tr><td style="padding:18px 4px 8px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.7;color:#94a3b8;">Data is collected from connected services when this email is generated. Google Analytics and Search Console can report with a delay. The error list includes only events recorded by NOVA Admin, not every possible browser-side issue.</td></tr><tr><td style="padding:16px 4px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#64748b;">NOVA Tools · Daily Website Intelligence<br><a href="https://nova-tools-admin.vercel.app/" style="color:#a5b4fc;text-decoration:none;">Open NOVA Admin</a></td></tr></table></td></tr></table></body></html>';
-}
 
+  const descriptions: Record<string, string> = {
+    'GOOGLE ANALYTICS 4': 'Audience, engagement and the pages attracting visits.',
+    'GOOGLE SEARCH CONSOLE / SEO PERFORMANCE': 'Google search visibility, query demand, click-through performance and the latest technical SEO scan.',
+    'BUGS, CRASHES & ADMIN ERRORS (last 7 days)': 'Warnings and errors recorded by NOVA Admin. This is not a complete record of every visitor-side browser crash.',
+    'PUBLIC WEBSITE AVAILABILITY': 'Live checks of the homepage, robots.txt and sitemap.xml. Response time is measured in milliseconds.',
+    'DEPLOYMENT STATUS': 'Latest deployment information available from Vercel. READY does not guarantee every page works correctly.',
+  };
+  const font = "Inter, 'Segoe UI', Arial, Helvetica, sans-serif";
+  const renderLine = (line: string): string => {
+    const safe = escapeHtml(line);
+    const issue = /\b(ISSUE|ERROR|CRITICAL|WARNING|FAILED|UNAVAILABLE)\b/i.test(line);
+    const pass = /^PASS\b/i.test(line);
+    const color = issue ? '#fda4af' : pass ? '#86efac' : '#d4deef';
+    const isList = /^(Top queries|Top pages|Traffic channels):/i.test(line);
+    if (isList) {
+      const colon = line.indexOf(':');
+      const label = escapeHtml(line.slice(0, colon));
+      const values = line.slice(colon + 1).split(' | ').filter(Boolean);
+      return '<tr><td style="padding:12px 0 4px;font:700 11px/1.4 ' + font + ';letter-spacing:.08em;text-transform:uppercase;color:#9eadd0;">' + label + '</td></tr>' +
+        values.map((value, index) => '<tr><td style="padding:8px 10px;border-top:1px solid #263653;font:500 13px/1.5 ' + font + ';color:#e3eafa;"><span style="color:#8294b8;padding-right:9px;">' + String(index + 1).padStart(2, '0') + '</span>' + escapeHtml(value) + '</td></tr>').join('');
+    }
+    const pieces = line.split(' · ').filter(Boolean);
+    if (pieces.length > 1 && pieces.length <= 6 && !/^(PASS|ISSUE)\b/.test(line)) {
+      return '<tr><td style="padding:5px 0 10px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' +
+        pieces.map((piece) => {
+          const split = piece.indexOf(':');
+          const label = split > -1 ? piece.slice(0, split) : 'DETAIL';
+          const value = split > -1 ? piece.slice(split + 1).trim() : piece;
+          return '<td width="' + (100 / pieces.length) + '%" valign="top" style="padding:10px 8px;background:#101c32;border:1px solid #2a3a59;"><div style="font:600 10px/1.4 ' + font + ';color:#93a5c8;">' + escapeHtml(label) + '</div><div style="padding-top:5px;font:700 17px/1.3 ' + font + ';color:#f4f7ff;overflow-wrap:anywhere;">' + escapeHtml(value) + '</div></td>';
+        }).join('') + '</tr></table></td></tr>';
+    }
+    return '<tr><td style="padding:9px 0;border-bottom:1px solid #263653;font:500 13px/1.65 ' + font + ';color:' + color + ';overflow-wrap:anywhere;">' + safe + '</td></tr>';
+  };
+
+  const cards = groups.map((group) => {
+    const fullWidth = group.title === 'GOOGLE SEARCH CONSOLE / SEO PERFORMANCE' || group.title === 'GOOGLE ANALYTICS 4';
+    const accent = group.title.includes('SEO') ? '#8b9cff' : group.title.includes('ERROR') ? '#fb7185' : '#69d6c5';
+    const rows = group.lines.map(renderLine).join('');
+    return '<td width="' + (fullWidth ? '100%' : '50%') + '" valign="top" style="padding:8px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#111d33;border:1px solid #293a5b;border-radius:15px;"><tr><td style="padding:17px 18px 6px;font:800 12px/1.4 ' + font + ';letter-spacing:.09em;color:' + accent + ';">' + escapeHtml(group.title) + '</td></tr><tr><td style="padding:2px 18px 12px;font:400 12px/1.6 ' + font + ';color:#94a6c8;">' + escapeHtml(descriptions[group.title] || 'Collected from connected website services.') + '</td></tr><tr><td style="padding:0 18px 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' + rows + '</table></td></tr></table></td>';
+  });
+  const layoutRows: string[] = [];
+  for (let i = 0; i < cards.length; i++) {
+    const isWide = groups[i].title === 'GOOGLE SEARCH CONSOLE / SEO PERFORMANCE' || groups[i].title === 'GOOGLE ANALYTICS 4';
+    if (isWide) layoutRows.push('<tr>' + cards[i] + '</tr>');
+    else {
+      const nextIsWide = i + 1 < cards.length && (groups[i + 1].title === 'GOOGLE SEARCH CONSOLE / SEO PERFORMANCE' || groups[i + 1].title === 'GOOGLE ANALYTICS 4');
+      if (nextIsWide) layoutRows.push('<tr>' + cards[i] + '</tr>');
+      else {
+        const second = cards[i + 1] || '<td width="50%" style="padding:8px;"></td>';
+        layoutRows.push('<tr>' + cards[i] + second + '</tr>');
+        if (cards[i + 1]) i++;
+      }
+    }
+  }
+  return '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="X-UA-Compatible" content="IE=edge"></head><body style="margin:0;padding:0;background:#080e1b;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#080e1b"><tr><td align="center" style="padding:26px 12px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:1080px;"><tr><td style="padding:27px 30px;background:linear-gradient(135deg,#172746,#101a30);border:1px solid #2b3d60;border-radius:18px;"><table role="presentation" width="100%"><tr><td><div style="font:800 10px/1.5 ' + font + ';letter-spacing:.22em;color:#9eafff;">NOVA TOOLS&nbsp;&nbsp; / &nbsp;&nbsp;OPERATIONS INTELLIGENCE</div><h1 style="margin:12px 0 7px;font:800 30px/1.15 ' + font + ';letter-spacing:-.035em;color:#f7f9ff;">Daily Website Report</h1><div style="font:500 13px/1.6 ' + font + ';color:#bdcbe3;">' + escapeHtml(reportDate) + ' &nbsp;·&nbsp; Prepared automatically by NOVA Admin</div></td><td align="right" valign="middle" style="font:700 11px/1.5 ' + font + ';color:#8ee6d7;">SEO&nbsp; · &nbsp;ANALYTICS&nbsp; · &nbsp;HEALTH</td></tr></table><div style="margin-top:18px;padding-top:14px;border-top:1px solid #344665;font:500 12px/1.6 ' + font + ';color:#a9bad7;">Website&nbsp; <a href="' + escapeHtml(siteUrl) + '" style="color:#b9c4ff;text-decoration:none;">' + escapeHtml(siteUrl) + '</a></div></td></tr><tr><td style="padding:12px 0 5px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#15243d;border:1px solid #344766;border-radius:13px;"><tr><td style="padding:13px 17px;font:500 12px/1.7 ' + font + ';color:#c8d5ec;"><strong style="color:#fff;">Reading the report:</strong> Metric tiles summarize the key numbers; numbered rows show leading queries and pages. Red marks an issue, green marks a passed check, and “unavailable” means a source could not be read—not zero.</td></tr></table></td></tr>' + layoutRows.join('') + '<tr><td style="padding:18px 10px 8px;font:400 11px/1.7 ' + font + ';color:#8092b3;">Google Analytics and Search Console can report with a delay. Error entries include only events recorded by NOVA Admin, not every possible browser-side issue. The wide desktop layout is designed as a landscape-style operations brief and stacks naturally on narrow screens.</td></tr><tr><td style="padding:15px 10px;font:600 11px/1.6 ' + font + ';color:#6f82a6;">NOVA Tools · Daily Website Intelligence<br><a href="https://nova-tools-admin.vercel.app/" style="color:#aebcff;text-decoration:none;">Open NOVA Admin</a></td></tr></table></td></tr></table></body></html>';
+}
 export async function sendDailyWebsiteReport(ownerEmail: string, manual = false): Promise<{ ok: boolean; skipped?: boolean; message: string; sentAt?: string }> {
   const settings = await readSetting(ownerEmail);
   if (!manual && !settings.enabled) return { ok: true, skipped: true, message: 'Daily report delivery is disabled.' };
