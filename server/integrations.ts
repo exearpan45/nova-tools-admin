@@ -943,10 +943,12 @@ export async function syncCmsPublicationOnNovaGitHub(params: {
     featured: boolean;
     author: string;
     publishedAt: string;
+    status?: 'published';
   };
   slug?: string;
   actorEmail: string;
   remove?: boolean;
+  unpublish?: boolean;
 }): Promise<
   | { ok: true; commitSha: string; commitUrl: string; branch: string; deploymentRequired: boolean; itemCount: number }
   | { ok: false; status: number; error: string }
@@ -990,15 +992,25 @@ export async function syncCmsPublicationOnNovaGitHub(params: {
 
     const targetSlug = params.entry?.slug || params.slug || '';
     if (!targetSlug) return { ok: false, status: 400, error: 'A CMS slug is required.' };
-    items = items.filter((item) => item.slug !== targetSlug);
-    if (!params.remove && params.entry) items.push(params.entry);
+    if (params.unpublish) {
+      let found = false;
+      items = items.map((item) => {
+        if (item.slug !== targetSlug) return item;
+        found = true;
+        return { ...item, status: 'unpublished' };
+      });
+      if (!found) return { ok: false, status: 404, error: 'Published CMS entry was not found in the public index.' };
+    } else {
+      items = items.filter((item) => item.slug !== targetSlug);
+      if (!params.remove && params.entry) items.push({ ...params.entry, status: 'published' });
+    }
     items.sort((a, b) => String(b.publishedAt || '').localeCompare(String(a.publishedAt || '')));
 
     const putResp = await fetch(url, {
       method: 'PUT',
       headers,
       body: JSON.stringify({
-        message: `content(cms): ${params.remove ? 'unpublish' : 'publish'} ${targetSlug}`,
+        message: `content(cms): ${params.remove ? 'delete' : params.unpublish ? 'unpublish' : 'publish'} ${targetSlug}`,
         content: Buffer.from(JSON.stringify(items, null, 2), 'utf8').toString('base64'),
         branch,
         ...(existingSha ? { sha: existingSha } : {}),
@@ -1032,7 +1044,7 @@ export async function syncCmsPublicationOnNovaGitHub(params: {
     const commitUrl = result.commit?.html_url || '';
     recordAuditLog({
       actorId: params.actorEmail,
-      action: params.remove ? 'cms.public_unpublish' : 'cms.public_publish',
+      action: params.remove ? 'cms.public_delete' : params.unpublish ? 'cms.public_unpublish' : 'cms.public_publish',
       targetType: 'content',
       targetId: targetSlug,
       result: 'success',
