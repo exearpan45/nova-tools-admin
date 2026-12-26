@@ -1460,7 +1460,7 @@ export function createApiRouter(): Router {
       return;
     }
 
-    if (existing.status === 'published') {
+    if (existing.status !== 'draft') {
       const gh = await syncCmsPublicationOnNovaGitHub({
         slug: existing.slug,
         actorEmail: req.owner!.email,
