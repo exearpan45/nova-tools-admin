@@ -1183,22 +1183,61 @@ export function createApiRouter(): Router {
   });
 
   // 7. Content Management System (CMS)
-  admin.get('/content', (_req: Request, res: Response) => {
+  admin.get('/content', async (_req: Request, res: Response) => {
     const db = getDb();
+    let importedCount = 0;
+    let importWarning: string | null = null;
+
+    // Import already-published public CMS entries once, so legacy changelogs
+    // become editable in this CMS instead of remaining orphaned in the JSON feed.
+    try {
+      const publicIndex = JSON.parse(await fetchRepoRawFile('public/cms/index.json')) as unknown;
+      if (!Array.isArray(publicIndex)) throw new Error('Public CMS index is not a JSON array.');
+      const now = new Date().toISOString();
+      for (const raw of publicIndex) {
+        if (!raw || typeof raw !== 'object') continue;
+        const entry = raw as Record<string, unknown>;
+        const title = cleanStr(entry.title, 180);
+        const slug = cleanStr(entry.slug, 100);
+        const contentType = cleanStr(entry.type, 30) as AdminContentRecord['content_type'];
+        if (!title || !validSlug(slug) || !['announcement', 'changelog', 'page', 'guide'].includes(contentType)) continue;
+        if (db.prepare('SELECT id FROM admin_content WHERE slug = ?').get(slug)) continue;
+
+        const id = cleanStr(entry.id, 100) || crypto.randomUUID();
+        const body = cleanStr(entry.body, 20000);
+        const excerpt = cleanStr(entry.excerpt, 300);
+        const publishedAt = typeof entry.publishedAt === 'string' && !Number.isNaN(Date.parse(entry.publishedAt))
+          ? new Date(entry.publishedAt).toISOString() : now;
+        const author = cleanStr(entry.author, 200) || 'Developer';
+        const featured = entry.featured !== false;
+        db.prepare(
+          'INSERT INTO admin_content (id, title, slug, content_type, body, excerpt, status, featured, author, published_commit_sha, created_at, updated_at, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(id, title, slug, contentType, body, excerpt, 'published', featured ? 1 : 0, author, null, publishedAt, now, publishedAt);
+        db.prepare(
+          'INSERT INTO admin_content_revisions (id, content_id, revision_number, title, body, status, editor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(crypto.randomUUID(), id, 1, title, body, 'published', 'public-cms-import', publishedAt);
+        importedCount += 1;
+      }
+    } catch (err) {
+      importWarning = err instanceof Error ? err.message : 'Unable to import existing public CMS entries.';
+    }
+
     const items = db.prepare('SELECT * FROM admin_content ORDER BY updated_at DESC').all() as unknown as AdminContentRecord[];
     const revisions = db
       .prepare('SELECT * FROM admin_content_revisions ORDER BY revision_number DESC')
       .all() as unknown as AdminContentRevisionRecord[];
 
     const revMap = new Map<string, AdminContentRevisionRecord[]>();
-    for (const r of revisions) {
-      const list = revMap.get(r.content_id) || [];
-      list.push(r);
-      revMap.set(r.content_id, list);
+    for (const revision of revisions) {
+      const list = revMap.get(revision.content_id) || [];
+      list.push(revision);
+      revMap.set(revision.content_id, list);
     }
 
     res.json({
       githubWriteConfigured: Boolean(process.env.GITHUB_TOKEN?.trim()),
+      importedCount,
+      importWarning,
       items: items.map((item) => ({
         ...item,
         featured: Boolean(item.featured),
@@ -1401,6 +1440,40 @@ export function createApiRouter(): Router {
       deploymentRequired: gh.deploymentRequired,
       itemCount: gh.itemCount,
     });
+  });
+
+  admin.delete('/content/:id', async (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 100);
+    const db = getDb();
+    const existing = db.prepare('SELECT * FROM admin_content WHERE id = ?').get(id) as AdminContentRecord | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Content item not found.' });
+      return;
+    }
+
+    if (existing.status === 'published') {
+      const gh = await syncCmsPublicationOnNovaGitHub({
+        slug: existing.slug,
+        actorEmail: req.owner!.email,
+        remove: true,
+      });
+      if (!gh.ok) {
+        res.status(gh.status).json({ error: gh.error, deleted: false });
+        return;
+      }
+    }
+
+    db.prepare('DELETE FROM admin_content_revisions WHERE content_id = ?').run(id);
+    db.prepare('DELETE FROM admin_content WHERE id = ?').run(id);
+    recordAuditLog({
+      actorId: req.owner!.email,
+      action: 'cms.delete',
+      targetType: 'content',
+      targetId: existing.slug,
+      result: 'success',
+      metadata: { wasPublished: existing.status === 'published' },
+    });
+    res.json({ ok: true, deleted: true, slug: existing.slug });
   });
 
   admin.post('/content/:id/rollback', (req: Request, res: Response) => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Eye, UploadCloud, RotateCcw, Save, FileX2 } from 'lucide-react';
+import { Plus, Eye, UploadCloud, RotateCcw, Save, FileX2, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import type { ContentItem } from '../types/admin';
 
@@ -20,7 +20,7 @@ export const CmsPage: React.FC = () => {
     contentType: 'announcement' as ContentItem['content_type'],
     excerpt: '',
     body: '',
-    featured: false,
+    featured: true,
   });
 
   const [editForm, setEditForm] = useState({ title: '', slug: '', excerpt: '', body: '', featured: false });
@@ -78,7 +78,7 @@ export const CmsPage: React.FC = () => {
         method: 'POST',
         body: JSON.stringify(newDraft),
       });
-      setNewDraft({ title: '', slug: '', contentType: 'announcement', excerpt: '', body: '', featured: false });
+      setNewDraft({ title: '', slug: '', contentType: 'announcement', excerpt: '', body: '', featured: true });
       setShowNew(false);
       setSelectedId(res.id);
       setFeedback('Draft created.');
@@ -133,6 +133,23 @@ export const CmsPage: React.FC = () => {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unpublish failed.');
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!selectedId || !selected) return;
+    const confirmed = window.confirm(`Delete “${selected.title}”? This removes it from the public changelog and Admin CMS.`);
+    if (!confirmed) return;
+    setError(null);
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/admin/content/${encodeURIComponent(selectedId)}`, { method: 'DELETE' });
+      setSelectedId(null);
+      setPreviewMode(false);
+      setFeedback('Content deleted and removed from the public CMS.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Delete failed.');
     }
   };
 
@@ -227,6 +244,18 @@ export const CmsPage: React.FC = () => {
             onChange={(e) => setNewDraft({ ...newDraft, body: e.target.value })}
             className="w-full p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070B14]"
           />
+          <label className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newDraft.featured}
+              onChange={(e) => setNewDraft({ ...newDraft, featured: e.target.checked })}
+              className="h-4 w-4 accent-indigo-600"
+            />
+            <span>
+              <span className="block font-semibold">Show on homepage</span>
+              <span className="block text-[11px] text-slate-500">New published content is shown in “Latest from NOVA” by default. You can change this later.</span>
+            </span>
+          </label>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setShowNew(false)} className="h-8 px-3 rounded border border-slate-200 dark:border-slate-800 cursor-pointer">
               Cancel
@@ -305,6 +334,13 @@ export const CmsPage: React.FC = () => {
                       <FileX2 className="h-3.5 w-3.5" /> Unpublish
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={handleDelete}
+                    className="h-8 px-3 rounded-lg border border-red-200 dark:border-red-900 text-red-600 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </button>
                 </div>
               </div>
 
@@ -349,6 +385,18 @@ export const CmsPage: React.FC = () => {
                     onChange={(e) => setEditForm({ ...editForm, body: e.target.value })}
                     className="w-full p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070B14] font-mono"
                   />
+                  <label className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editForm.featured}
+                      onChange={(e) => setEditForm({ ...editForm, featured: e.target.checked })}
+                      className="h-4 w-4 accent-indigo-600"
+                    />
+                    <span>
+                      <span className="block font-semibold">Show on homepage</span>
+                      <span className="block text-[11px] text-slate-500">When disabled, this entry stays in the full changelog but is hidden from “Latest from NOVA”. Publish the changes to sync the public site.</span>
+                    </span>
+                  </label>
                 </div>
               )}
 
