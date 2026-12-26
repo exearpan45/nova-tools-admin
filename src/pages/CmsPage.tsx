@@ -20,7 +20,7 @@ export const CmsPage: React.FC = () => {
     contentType: 'announcement' as ContentItem['content_type'],
     excerpt: '',
     body: '',
-    featured: false,
+    featured: true,
   });
 
   const [editForm, setEditForm] = useState({ title: '', slug: '', excerpt: '', body: '', featured: false });
@@ -78,7 +78,7 @@ export const CmsPage: React.FC = () => {
         method: 'POST',
         body: JSON.stringify(newDraft),
       });
-      setNewDraft({ title: '', slug: '', contentType: 'announcement', excerpt: '', body: '', featured: false });
+      setNewDraft({ title: '', slug: '', contentType: 'announcement', excerpt: '', body: '', featured: true });
       setShowNew(false);
       setSelectedId(res.id);
       setFeedback('Draft created.');
@@ -244,6 +244,18 @@ export const CmsPage: React.FC = () => {
             onChange={(e) => setNewDraft({ ...newDraft, body: e.target.value })}
             className="w-full p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070B14]"
           />
+          <label className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newDraft.featured}
+              onChange={(e) => setNewDraft({ ...newDraft, featured: e.target.checked })}
+              className="h-4 w-4 accent-indigo-600"
+            />
+            <span>
+              <span className="block font-semibold">Show on homepage</span>
+              <span className="block text-[11px] text-slate-500">New published content is shown in “Latest from NOVA” by default. You can change this later.</span>
+            </span>
+          </label>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setShowNew(false)} className="h-8 px-3 rounded border border-slate-200 dark:border-slate-800 cursor-pointer">
               Cancel
