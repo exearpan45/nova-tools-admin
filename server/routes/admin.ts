@@ -1182,42 +1182,47 @@ export function createApiRouter(): Router {
     }
   });
 
+  // Rehydrate published CMS entries before mutations. Vercel serverless instances
+  // may have separate temporary SQLite files, so a GET and a later DELETE/POST
+  // can reach different instances. The public CMS index is the durable source.
+  const importPublicCmsContent = async (db: ReturnType<typeof getDb>) => {
+    const publicIndex = JSON.parse(await fetchRepoRawFile('public/cms/index.json')) as unknown;
+    if (!Array.isArray(publicIndex)) throw new Error('Public CMS index is not a JSON array.');
+    const now = new Date().toISOString();
+    for (const raw of publicIndex) {
+      if (!raw || typeof raw !== 'object') continue;
+      const entry = raw as Record<string, unknown>;
+      const title = cleanStr(entry.title, 180);
+      const slug = cleanStr(entry.slug, 100);
+      const contentType = cleanStr(entry.type, 30) as AdminContentRecord['content_type'];
+      if (!title || !validSlug(slug) || !['announcement', 'changelog', 'page', 'guide'].includes(contentType)) continue;
+      if (db.prepare('SELECT id FROM admin_content WHERE slug = ?').get(slug)) continue;
+      const id = cleanStr(entry.id, 100) || crypto.randomUUID();
+      const body = cleanStr(entry.body, 20000);
+      const excerpt = cleanStr(entry.excerpt, 300);
+      const publishedAt = typeof entry.publishedAt === 'string' && !Number.isNaN(Date.parse(entry.publishedAt))
+        ? new Date(entry.publishedAt).toISOString() : now;
+      const author = cleanStr(entry.author, 200) || 'Developer';
+      const featured = entry.featured !== false;
+      const status = entry.status === 'unpublished' ? 'unpublished' : 'published';
+      db.prepare(
+        'INSERT INTO admin_content (id, title, slug, content_type, body, excerpt, status, featured, author, published_commit_sha, created_at, updated_at, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(id, title, slug, contentType, body, excerpt, status, featured ? 1 : 0, author, null, publishedAt, now, publishedAt);
+      db.prepare(
+        'INSERT INTO admin_content_revisions (id, content_id, revision_number, title, body, status, editor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(crypto.randomUUID(), id, 1, title, body, status, 'public-cms-import', publishedAt);
+    }
+  };
+
   // 7. Content Management System (CMS)
   admin.get('/content', async (_req: Request, res: Response) => {
     const db = getDb();
     let importedCount = 0;
     let importWarning: string | null = null;
 
-    // Import already-published public CMS entries once, so legacy changelogs
-    // become editable in this CMS instead of remaining orphaned in the JSON feed.
+    // Public CMS is the durable source for published/unpublished legacy entries.
     try {
-      const publicIndex = JSON.parse(await fetchRepoRawFile('public/cms/index.json')) as unknown;
-      if (!Array.isArray(publicIndex)) throw new Error('Public CMS index is not a JSON array.');
-      const now = new Date().toISOString();
-      for (const raw of publicIndex) {
-        if (!raw || typeof raw !== 'object') continue;
-        const entry = raw as Record<string, unknown>;
-        const title = cleanStr(entry.title, 180);
-        const slug = cleanStr(entry.slug, 100);
-        const contentType = cleanStr(entry.type, 30) as AdminContentRecord['content_type'];
-        if (!title || !validSlug(slug) || !['announcement', 'changelog', 'page', 'guide'].includes(contentType)) continue;
-        if (db.prepare('SELECT id FROM admin_content WHERE slug = ?').get(slug)) continue;
-
-        const id = cleanStr(entry.id, 100) || crypto.randomUUID();
-        const body = cleanStr(entry.body, 20000);
-        const excerpt = cleanStr(entry.excerpt, 300);
-        const publishedAt = typeof entry.publishedAt === 'string' && !Number.isNaN(Date.parse(entry.publishedAt))
-          ? new Date(entry.publishedAt).toISOString() : now;
-        const author = cleanStr(entry.author, 200) || 'Developer';
-        const featured = entry.featured !== false;
-        db.prepare(
-          'INSERT INTO admin_content (id, title, slug, content_type, body, excerpt, status, featured, author, published_commit_sha, created_at, updated_at, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        ).run(id, title, slug, contentType, body, excerpt, 'published', featured ? 1 : 0, author, null, publishedAt, now, publishedAt);
-        db.prepare(
-          'INSERT INTO admin_content_revisions (id, content_id, revision_number, title, body, status, editor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        ).run(crypto.randomUUID(), id, 1, title, body, 'published', 'public-cms-import', publishedAt);
-        importedCount += 1;
-      }
+      await importPublicCmsContent(db);
     } catch (err) {
       importWarning = err instanceof Error ? err.message : 'Unable to import existing public CMS entries.';
     }
@@ -1286,9 +1291,10 @@ export function createApiRouter(): Router {
     res.status(201).json({ ok: true, id, slug, status: 'draft', createdAt: now });
   });
 
-  admin.patch('/content/:id', (req: Request, res: Response) => {
+  admin.patch('/content/:id', async (req: Request, res: Response) => {
     const id = cleanStr(req.params.id, 100);
     const db = getDb();
+    await importPublicCmsContent(db);
     const existing = db.prepare('SELECT * FROM admin_content WHERE id = ?').get(id) as AdminContentRecord | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Content item not found.' });
@@ -1339,6 +1345,7 @@ export function createApiRouter(): Router {
   admin.post('/content/:id/publish', async (req: Request, res: Response) => {
     const id = cleanStr(req.params.id, 100);
     const db = getDb();
+    await importPublicCmsContent(db);
     const existing = db.prepare('SELECT * FROM admin_content WHERE id = ?').get(id) as AdminContentRecord | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Content item not found.' });
@@ -1398,6 +1405,7 @@ export function createApiRouter(): Router {
   admin.post('/content/:id/unpublish', async (req: Request, res: Response) => {
     const id = cleanStr(req.params.id, 100);
     const db = getDb();
+    await importPublicCmsContent(db);
     const existing = db.prepare('SELECT * FROM admin_content WHERE id = ?').get(id) as AdminContentRecord | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Content item not found.' });
@@ -1445,6 +1453,7 @@ export function createApiRouter(): Router {
   admin.delete('/content/:id', async (req: Request, res: Response) => {
     const id = cleanStr(req.params.id, 100);
     const db = getDb();
+    await importPublicCmsContent(db);
     const existing = db.prepare('SELECT * FROM admin_content WHERE id = ?').get(id) as AdminContentRecord | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Content item not found.' });
