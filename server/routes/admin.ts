@@ -1415,7 +1415,7 @@ export function createApiRouter(): Router {
     const gh = await syncCmsPublicationOnNovaGitHub({
       slug: existing.slug,
       actorEmail: req.owner!.email,
-      remove: true,
+      unpublish: true,
     });
     if (!gh.ok) {
       createNotification({
