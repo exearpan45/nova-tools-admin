@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, RefreshCw, Users, Activity, MousePointerClick, Eye, TrendingUp, Globe2, Smartphone, Layers3 } from 'lucide-react';
+import { AlertTriangle, RefreshCw, Users, Activity, MousePointerClick, Eye, TrendingUp, Globe2, Smartphone, Layers3, ExternalLink } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { HorizontalBarChart, TrendLineChart } from '../components/Charts';
 import type { AnalyticsPayload } from '../types/admin';
@@ -38,6 +38,8 @@ export const AnalyticsPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [tableSearch, setTableSearch] = useState('');
+  const [googleOAuth, setGoogleOAuth] = useState<{ configured: boolean; connected: boolean; error: string | null }>({ configured: false, connected: false, error: null });
+  const [connectingGoogle, setConnectingGoogle] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -54,7 +56,23 @@ export const AnalyticsPage: React.FC = () => {
     }
   }, [range]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    void apiRequest<{ configured: boolean; connected: boolean; error: string | null }>('/api/google/oauth/status')
+      .then(setGoogleOAuth)
+      .catch((err) => setGoogleOAuth((current) => ({ ...current, error: err instanceof Error ? err.message : 'Unable to check Google authorization.' })));
+  }, [load]);
+
+  const reconnectGoogle = async () => {
+    setConnectingGoogle(true);
+    try {
+      const result = await apiRequest<{ authorizationUrl: string }>('/api/google/oauth/start', { method: 'POST' });
+      window.location.assign(result.authorizationUrl);
+    } catch (err) {
+      setGoogleOAuth((current) => ({ ...current, error: err instanceof Error ? err.message : 'Unable to start Google authorization.' }));
+      setConnectingGoogle(false);
+    }
+  };
 
   const connected = Boolean(data?.configured && !data.error && data.totals);
   const totals = data?.totals;
@@ -130,9 +148,12 @@ export const AnalyticsPage: React.FC = () => {
 
       {!connected && !loading && (
         <section className={panel}>
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
-            <div><h2 className="text-sm font-semibold">No report data available</h2><p className="mt-1 text-xs leading-relaxed text-slate-500">{data?.error || error || 'Connect Google Analytics and verify the GA4 property access in Integrations.'}</p></div>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+              <div><h2 className="text-sm font-semibold">No report data available</h2><p className="mt-1 text-xs leading-relaxed text-slate-500">{data?.error || error || 'Connect Google Analytics and verify the GA4 property access in Integrations.'}</p>{googleOAuth.error && <p className="mt-1 text-[11px] text-amber-600">{googleOAuth.error}</p>}</div>
+            </div>
+            <button type="button" onClick={reconnectGoogle} disabled={!googleOAuth.configured || connectingGoogle} className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"><ExternalLink className="h-3.5 w-3.5" />{connectingGoogle ? 'Opening Google…' : googleOAuth.connected ? 'Reconnect Google' : 'Connect Google'}</button>
           </div>
         </section>
       )}

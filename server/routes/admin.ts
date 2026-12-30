@@ -752,6 +752,19 @@ export function createApiRouter(): Router {
     });
   });
 
+  // 4b. Google Search Console reporting
+  admin.get('/search-console', async (req: Request, res: Response) => {
+    const range = cleanStr(req.query.range, 20) || '30d';
+    const days = range === '7d' ? 7 : range === '90d' ? 90 : range === 'today' ? 1 : 30;
+    // Search Console data is commonly delayed; end the reporting window three days ago.
+    const end = new Date(Date.now() - 3 * 86400_000);
+    const start = new Date(end.getTime() - (days - 1) * 86400_000);
+    const startDate = start.toISOString().slice(0, 10);
+    const endDate = end.toISOString().slice(0, 10);
+    const data = await querySearchConsole(startDate, endDate);
+    res.json({ range, startDate, endDate, ...data });
+  });
+
   // 5. Ratings & Feedback Moderation
   admin.get('/ratings', async (req: Request, res: Response) => {
     const force = req.query.refresh === 'true';

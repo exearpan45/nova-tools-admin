@@ -53,10 +53,10 @@ export const IntegrationsPage: React.FC = () => {
 
   const badgeLabel = (intg: IntegrationState) => {
     if (intg.provider === 'ga4' && intg.status === 'not_configured') {
-      return { text: 'OpenSEO connected · Direct API disabled', icon: AlertTriangle, cls: 'text-amber-500' };
+      return { text: 'NOVA Admin reporting not active', icon: AlertTriangle, cls: 'text-amber-500' };
     }
     if (intg.provider === 'gsc' && intg.status === 'not_configured') {
-      return { text: 'OpenSEO connected · Direct API disabled', icon: AlertTriangle, cls: 'text-amber-500' };
+      return { text: 'NOVA Admin reporting not active', icon: AlertTriangle, cls: 'text-amber-500' };
     }
     if (intg.provider === 'resend' && intg.status === 'partially_connected' && /onboarding@resend\.dev|verified sending domain/i.test(intg.lastError || '')) {
       return { text: 'API connected · test sender', icon: AlertTriangle, cls: 'text-amber-500' };
@@ -96,22 +96,23 @@ export const IntegrationsPage: React.FC = () => {
 
       {oauthNotice && (
         <div className={`rounded-lg border p-3 text-xs ${oauthNotice === 'connected' ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/20 dark:text-emerald-300' : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-300'}`}>
-          {oauthNotice === 'connected' ? 'Google Analytics authorization completed. Run Live Health Check to verify GA4 reporting.' : 'Google Analytics authorization did not complete. Check the configuration and try again.'}
+          {oauthNotice === 'connected' ? 'Google authorization completed. Run Live Health Check to verify Analytics and Search Console access.' : 'Google authorization did not complete. Check the OAuth configuration and try again.'}
         </div>
       )}
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#0D1322]">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">NOVA Admin · Direct Google Analytics connection</h2>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">NOVA Admin · Google account authorization</h2>
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
               {googleOAuth.connected
                 ? `Google account authorized${googleOAuth.connectedAt ? ' · ' + new Date(googleOAuth.connectedAt).toLocaleString() : ''}. Refresh tokens are encrypted in Supabase.`
                 : googleOAuth.configured
-                  ? 'OAuth is configured. Authorize the Google account that has Viewer access to the NOVA TOOLS 2 GA4 property.'
+                  ? 'OAuth is configured. Authorize the Google account with access to the NOVA TOOLS 2 GA4 property and the NOVA Search Console property.'
                   : 'OAuth setup is incomplete. Check the Google OAuth client, encryption key, and Supabase server connection.'}
             </p>
             {googleOAuth.error && <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">{googleOAuth.error}</p>}
+            <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">One consent flow requests read-only access to both Google Analytics and Search Console. Reconnecting replaces the stored authorization only after Google returns a new refresh token.</p>
           </div>
           <button type="button" onClick={connectGoogle} disabled={!googleOAuth.configured || connectingGoogle}
             className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
@@ -123,9 +124,9 @@ export const IntegrationsPage: React.FC = () => {
       <section className="rounded-xl border border-indigo-200/70 bg-indigo-50/60 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/15">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">External Google connection · OpenSEO</h2>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Separate service · OpenSEO</h2>
             <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Search Console and Google Analytics are connected in OpenSEO. Selected GA4 property: NOVA TOOLS 2 (567373729). This confirms OpenSEO access only; it does not activate NOVA Admin's separate server-side reporting APIs. Each Google card below shows that distinction and the exact missing setup.
+              OpenSEO has its own Google connection and selected GA4 property (NOVA TOOLS 2 · 567373729). This is separate from NOVA Admin authorization and is shown for reference only.
             </p>
           </div>
           <span className="shrink-0 rounded-full border border-indigo-200 px-2.5 py-1 text-[10px] font-medium text-indigo-700 dark:border-indigo-800 dark:text-indigo-300">External connection</span>
@@ -178,9 +179,9 @@ export const IntegrationsPage: React.FC = () => {
                       }
                     >
                       {intg.provider === 'ga4' && intg.status === 'not_configured'
-                        ? 'OpenSEO has the selected GA4 property (NOVA TOOLS 2 · 567373729). NOVA Admin reporting requires GA4_PROPERTY_ID and a connected Google OAuth account or valid service account.'
+                        ? 'NOVA Admin requires the GA4 property ID and a valid Google account or service-account authorization. The external OpenSEO connection does not activate this API.'
                         : intg.provider === 'gsc' && intg.status === 'not_configured'
-                          ? 'Connect Google OAuth with Search Console read-only permission and ensure the Google account has access to the configured Search Console property.'
+                          ? 'Reconnect the Google account and approve Search Console read-only access; verify it can access the configured property.'
                           : intg.lastError}
                     </div>
                   )}

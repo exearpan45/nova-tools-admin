@@ -9,6 +9,7 @@ const ControlRoomPage = lazy(() => import('./pages/ControlRoomPage').then((m) =>
 const ToolsPage = lazy(() => import('./pages/ToolsPage').then((m) => ({ default: m.ToolsPage })));
 const CategoriesPage = lazy(() => import('./pages/CategoriesPage').then((m) => ({ default: m.CategoriesPage })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
+const SearchConsolePage = lazy(() => import('./pages/SearchConsolePage').then((m) => ({ default: m.SearchConsolePage })));
 const RatingsPage = lazy(() => import('./pages/RatingsPage').then((m) => ({ default: m.RatingsPage })));
 const InboxPage = lazy(() => import('./pages/InboxPage').then((m) => ({ default: m.InboxPage })));
 const CmsPage = lazy(() => import('./pages/CmsPage').then((m) => ({ default: m.CmsPage })));
@@ -211,6 +212,7 @@ export default function App() {
         {section === 'tools' && <ToolsPage globalQuery={globalQuery} />}
         {section === 'categories' && <CategoriesPage />}
         {section === 'analytics' && <AnalyticsPage />}
+        {section === 'search-console' && <SearchConsolePage />}
         {section === 'ratings' && <RatingsPage />}
         {section === 'inbox' && <InboxPage />}
         {section === 'cms' && <CmsPage />}

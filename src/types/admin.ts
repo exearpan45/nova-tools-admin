@@ -4,6 +4,7 @@ export type AdminSection =
   | 'tools'
   | 'categories'
   | 'analytics'
+  | 'search-console'
   | 'ratings'
   | 'inbox'
   | 'cms'
