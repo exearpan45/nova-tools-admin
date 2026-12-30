@@ -178,3 +178,24 @@ html:not(.dark) {
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; scroll-behavior:auto!important; }
 }
+
+
+.nova-quick-access { padding:17px; border:1px solid var(--nova-border); border-radius:17px; background:linear-gradient(115deg,rgba(139,124,255,.075),rgba(14,22,37,.58) 42%,rgba(6,182,212,.035)); }
+.nova-quick-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; margin-bottom:13px; }
+.nova-quick-heading span { color:#9b8eff; font-size:8px; font-weight:850; letter-spacing:.16em; }
+.nova-quick-heading h2 { margin:4px 0 0; color:var(--nova-text); font-size:13px; font-weight:750; letter-spacing:-.02em; }
+.nova-quick-heading p { margin:0; color:var(--nova-muted); font-size:9px; }
+.nova-quick-action { position:relative; min-width:0; min-height:100px; display:flex; align-items:flex-start; flex-direction:column; gap:7px; padding:12px; text-align:left; border:1px solid var(--nova-border); border-radius:12px; background:rgba(10,16,29,.55); cursor:pointer; transition:transform .16s ease,border-color .16s ease,background .16s ease; }
+html:not(.dark) .nova-quick-action { background:rgba(255,255,255,.8); }
+.nova-quick-action:hover { transform:translateY(-2px); border-color:rgba(154,139,255,.42); background:var(--nova-accent-soft); }
+.nova-quick-action strong { color:var(--nova-text); font-size:10px; font-weight:750; }
+.nova-quick-action small { max-width:100%; overflow:hidden; color:var(--nova-muted); font-size:8px; text-overflow:ellipsis; white-space:nowrap; }
+.nova-quick-action-icon { width:27px; height:27px; display:grid; place-items:center; border-radius:8px; }
+.nova-quick-action-icon.violet { color:#a89cff; background:rgba(139,124,255,.14); }
+.nova-quick-action-icon.cyan { color:#67d5e8; background:rgba(6,182,212,.12); }
+.nova-quick-action-icon.amber { color:#f5c56a; background:rgba(245,158,11,.12); }
+.nova-quick-action-icon.emerald { color:#6ee7b7; background:rgba(16,185,129,.12); }
+.nova-quick-action-icon.rose { color:#fda4af; background:rgba(244,63,94,.12); }
+.nova-quick-action-icon.blue { color:#93c5fd; background:rgba(59,130,246,.12); }
+.nova-quick-arrow { position:absolute; top:17px; right:12px; color:#6f7c93; }
+@media (max-width:760px) { .nova-quick-access { padding:13px; }.nova-quick-heading { align-items:flex-start; flex-direction:column; gap:4px; }.nova-quick-action { min-height:94px; padding:10px; }.nova-quick-action strong { font-size:9px; } }
