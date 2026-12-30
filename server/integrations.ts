@@ -26,6 +26,7 @@ export interface IntegrationState {
 }
 
 function saveIntegrationRecord(state: IntegrationState): void {
+  try {
   const db = getDb();
   const prev = db
     .prepare('SELECT last_success_at, last_sync_at FROM admin_integrations WHERE provider = ?')
@@ -58,9 +59,12 @@ function saveIntegrationRecord(state: IntegrationState): void {
   );
   state.lastSuccessAt = lastSuccess;
   state.lastSyncAt = lastSync;
+  } catch (error) {
+    console.warn('[integrations] unable to persist health snapshot', error instanceof Error ? error.message : 'unknown');
+  }
 }
 
-export async function checkAllIntegrations(): Promise<IntegrationState[]> {
+async function runIntegrationChecks(): Promise<IntegrationState[]> {
   const now = new Date().toISOString();
   const results: IntegrationState[] = [];
 
@@ -417,6 +421,20 @@ export async function checkAllIntegrations(): Promise<IntegrationState[]> {
   }
 
   return results;
+}
+
+let integrationCheckCache: { at: number; value: IntegrationState[] } | null = null;
+let integrationCheckInFlight: Promise<IntegrationState[]> | null = null;
+
+export async function checkAllIntegrations(force = false): Promise<IntegrationState[]> {
+  const now = Date.now();
+  if (!force && integrationCheckCache && now - integrationCheckCache.at < 30000) return integrationCheckCache.value;
+  if (integrationCheckInFlight) return integrationCheckInFlight;
+  integrationCheckInFlight = runIntegrationChecks().then((value) => {
+    integrationCheckCache = { at: Date.now(), value };
+    return value;
+  }).finally(() => { integrationCheckInFlight = null; });
+  return integrationCheckInFlight;
 }
 
 async function getGoogleAccessToken(scopes: string[]): Promise<string> {

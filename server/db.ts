@@ -895,5 +895,6 @@ export async function supabaseServiceFetch(pathAndQuery: string, init: RequestIn
   return fetch(`${url}${pathAndQuery}`, {
     ...init,
     headers,
+    signal: init.signal || AbortSignal.timeout(12000),
   });
 }
