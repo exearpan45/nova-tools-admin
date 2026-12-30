@@ -56,7 +56,7 @@ export const IntegrationsPage: React.FC = () => {
       return { text: 'NOVA Admin reporting not active', icon: AlertTriangle, cls: 'text-amber-500' };
     }
     if (intg.provider === 'gsc' && intg.status === 'not_configured') {
-      return { text: 'OpenSEO connected · Direct API disabled', icon: AlertTriangle, cls: 'text-amber-500' };
+      return { text: 'NOVA Admin reporting not active', icon: AlertTriangle, cls: 'text-amber-500' };
     }
     if (intg.provider === 'resend' && intg.status === 'partially_connected' && /onboarding@resend\.dev|verified sending domain/i.test(intg.lastError || '')) {
       return { text: 'API connected · test sender', icon: AlertTriangle, cls: 'text-amber-500' };
