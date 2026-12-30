@@ -12,7 +12,7 @@ import {
   isAuthRateLimited,
   clearAuthRateLimitForTests,
 } from '../server/auth.ts';
-import { getDb, recordAuditLog, resetDbForTests } from '../server/db.ts';
+import { getDb, getDbDiagnostics, recordAuditLog, resetDbForTests } from '../server/db.ts';
 import {
   parseGoogleServiceAccount,
   getGa4Config,
@@ -51,6 +51,31 @@ test('authentication rate limiter blocks excessive attempts per IP', () => {
   }
   assert.equal(isAuthRateLimited('10.0.0.99'), true);
   clearAuthRateLimitForTests();
+});
+
+test('database diagnostics report the active SQLite backend even when Supabase credentials exist', () => {
+  const previousPath = process.env.NOVA_DB_PATH;
+  const previousUrl = process.env.SUPABASE_URL;
+  const previousKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  try {
+    process.env.NOVA_DB_PATH = ':memory:';
+    process.env.SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role';
+    resetDbForTests();
+    const diagnostics = getDbDiagnostics();
+    assert.equal(diagnostics.backend, 'sqlite');
+    assert.equal(diagnostics.sqliteMode, 'sqlite');
+    assert.equal(diagnostics.supabaseConfigured, true);
+    assert.equal(diagnostics.persistence, 'memory');
+  } finally {
+    resetDbForTests();
+    if (previousPath === undefined) delete process.env.NOVA_DB_PATH;
+    else process.env.NOVA_DB_PATH = previousPath;
+    if (previousUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = previousUrl;
+    if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = previousKey;
+  }
 });
 
 test('audit logger strips sensitive keys from metadata', () => {
