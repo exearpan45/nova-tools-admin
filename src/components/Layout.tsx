@@ -138,7 +138,7 @@ export const Layout: React.FC<LayoutProps> = ({
     onNavigate(section);
     setMobileOpen(false);
     setSearchOpen(false);
-    setGlobalQuery('');
+    onGlobalQueryChange('');
   };
 
   const renderNavigation = (isCollapsed: boolean) => (
