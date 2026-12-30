@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, AlertTriangle, CheckCircle2, XCircle, ArrowRight } from 'lucide-react';
+import { RefreshCw, AlertTriangle, CheckCircle2, XCircle, ArrowRight, Wrench, BarChart3, Inbox, Rocket, ShieldCheck, Globe2 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { HorizontalBarChart, TrendLineChart } from '../components/Charts';
 import type { AdminSection, AnalyticsPayload, AuditLogEntry, IntegrationState } from '../types/admin';
@@ -163,6 +163,42 @@ export const DashboardPage: React.FC<{ onNavigate: (s: AdminSection) => void }> 
           </button>
         </div>
       </div>
+
+      <section className="nova-quick-access">
+        <div className="nova-quick-heading">
+          <div>
+            <span>QUICK ACCESS</span>
+            <h2>Jump into your workspace</h2>
+          </div>
+          <p>Shortcuts to the areas you use most</p>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+          <button type="button" className="nova-quick-action" onClick={() => onNavigate('tools')}>
+            <span className="nova-quick-action-icon violet"><Wrench className="h-4 w-4" /></span>
+            <strong>Tool Catalog</strong><small>{data.catalog.activeTools.toLocaleString()} active tools</small><ArrowRight className="nova-quick-arrow h-3.5 w-3.5" />
+          </button>
+          <button type="button" className="nova-quick-action" onClick={() => onNavigate('analytics')}>
+            <span className="nova-quick-action-icon cyan"><BarChart3 className="h-4 w-4" /></span>
+            <strong>Analytics</strong><small>{ga4Connected ? 'Live GA4 reporting' : 'Connect data source'}</small><ArrowRight className="nova-quick-arrow h-3.5 w-3.5" />
+          </button>
+          <button type="button" className="nova-quick-action" onClick={() => onNavigate('inbox')}>
+            <span className="nova-quick-action-icon amber"><Inbox className="h-4 w-4" /></span>
+            <strong>Contact Inbox</strong><small>{data.inbox.unreadCount.toLocaleString()} unread messages</small><ArrowRight className="nova-quick-arrow h-3.5 w-3.5" />
+          </button>
+          <button type="button" className="nova-quick-action" onClick={() => onNavigate('deployments')}>
+            <span className="nova-quick-action-icon emerald"><Rocket className="h-4 w-4" /></span>
+            <strong>Deployments</strong><small>Build and release monitor</small><ArrowRight className="nova-quick-arrow h-3.5 w-3.5" />
+          </button>
+          <button type="button" className="nova-quick-action" onClick={() => onNavigate('security')}>
+            <span className="nova-quick-action-icon rose"><ShieldCheck className="h-4 w-4" /></span>
+            <strong>Security</strong><small>Access and audit activity</small><ArrowRight className="nova-quick-arrow h-3.5 w-3.5" />
+          </button>
+          <button type="button" className="nova-quick-action" onClick={() => onNavigate('seo')}>
+            <span className="nova-quick-action-icon blue"><Globe2 className="h-4 w-4" /></span>
+            <strong>SEO & Search</strong><small>{data.catalog.sitemapUrls.toLocaleString()} sitemap URLs</small><ArrowRight className="nova-quick-arrow h-3.5 w-3.5" />
+          </button>
+        </div>
+      </section>
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
