@@ -10,6 +10,7 @@ const SCOPE = 'https://www.googleapis.com/auth/analytics.readonly https://www.go
 const CALLBACK = 'https://nova-tools-admin.vercel.app/api/google/oauth/callback';
 type Credential = { version: 1; iv: string; tag: string; ciphertext: string; connectedAt: string; connectedBy: string };
 let accessCache: { token: string; expiresAt: number } | null = null;
+let accessRefreshInFlight: Promise<string> | null = null;
 
 function config() {
   return {
@@ -81,7 +82,7 @@ export async function getGoogleOAuthConnectionStatus() {
     return { configured: true, connected: false, connectedAt: null, error: e instanceof Error ? e.message : 'Credential lookup failed.' };
   }
 }
-export async function getGoogleOAuthAccessToken(): Promise<string> {
+async function refreshGoogleOAuthAccessToken(): Promise<string> {
   if (!isGoogleOAuthConfigured()) throw new Error('Google OAuth or Supabase configuration is incomplete.');
   if (accessCache && accessCache.expiresAt > Date.now() + 60000) return accessCache.token;
   const stored = await readCredential();
@@ -97,6 +98,14 @@ export async function getGoogleOAuthAccessToken(): Promise<string> {
   accessCache = { token: data.access_token, expiresAt: Date.now() + Math.max(60, data.expires_in || 3600) * 1000 };
   return data.access_token;
 }
+
+export async function getGoogleOAuthAccessToken(): Promise<string> {
+  if (accessCache && accessCache.expiresAt > Date.now() + 60000) return accessCache.token;
+  if (accessRefreshInFlight) return accessRefreshInFlight;
+  accessRefreshInFlight = refreshGoogleOAuthAccessToken().finally(() => { accessRefreshInFlight = null; });
+  return accessRefreshInFlight;
+}
+
 export function createGoogleOAuthRouter(): Router {
   const router = Router();
   router.get('/status', async (req: Request, res: Response) => {
