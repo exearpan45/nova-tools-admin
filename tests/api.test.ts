@@ -468,7 +468,7 @@ test('dashboard endpoint and Vercel serverless /api/index.ts handler serve /api/
 test('API failures return bounded JSON and malformed JSON never crashes the server', async () => {
   const missing = await fetch(`${baseUrl}/api/this-route-does-not-exist`);
   assert.equal(missing.status, 404);
-  assert.match(missing.headers.get('content-type') || '', /application\\/json/i);
+  assert.ok((missing.headers.get('content-type') || '').includes('application/json'));
   const missingBody = await missing.json() as { error: string };
   assert.match(missingBody.error, /not found/i);
 
@@ -478,7 +478,7 @@ test('API failures return bounded JSON and malformed JSON never crashes the serv
     body: '{not-json',
   });
   assert.equal(malformed.status, 400);
-  assert.match(malformed.headers.get('content-type') || '', /application\\/json/i);
+  assert.ok((malformed.headers.get('content-type') || '').includes('application/json'));
   const malformedBody = await malformed.json() as { error: string };
   assert.match(malformedBody.error, /invalid|malformed/i);
 
