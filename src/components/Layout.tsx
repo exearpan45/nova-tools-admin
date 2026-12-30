@@ -23,6 +23,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'tools', label: 'Tool Catalog', description: 'Manage the live tool registry', icon: Wrench, group: 'Workspace' },
   { id: 'categories', label: 'Categories', description: 'Organize tool suites', icon: Layers3, group: 'Workspace' },
   { id: 'analytics', label: 'NOVA Insights', description: 'Traffic and usage analytics', icon: BarChart3, group: 'Workspace' },
+  { id: 'search-console', label: 'Search Console', description: 'Google search clicks and indexing visibility', icon: Search, group: 'Growth & Content' },
   { id: 'operations', label: 'Operations', description: 'Workflows and system operations', icon: Workflow, group: 'Workspace' },
   { id: 'notifications', label: 'NOVA Pulse', description: 'System notifications and alerts', icon: BellRing, group: 'Workspace' },
   { id: 'error-center', label: 'Error Center', description: 'Errors, changes and incidents', icon: Bug, group: 'Workspace' },
