@@ -771,7 +771,7 @@ export function getDb(): SqliteDbLike {
     const initialSiteSettings = {
       siteName: 'NOVA Tools',
       siteDescription:
-        'Explore 107 free browser-based tools across 12 suites, plus 20 practical guides for PDFs, images, text, data and development. No signup required.',
+        'Explore 331 free browser-based tools across 13 suites, plus 44 practical guides for PDFs, images, text, data and development. No signup required.',
       publicUrl: 'https://nova-tools-dun.vercel.app',
       logoUrl: 'https://nova-tools-dun.vercel.app/nova-brand.svg',
       contactEmail: 'exe.arpan45@gmail.com',
@@ -805,8 +805,17 @@ export function getDb(): SqliteDbLike {
 
 export function getDbDiagnostics() {
   getDb();
+  const isServerless = process.env.VERCEL === '1'
+    || Boolean(process.env.VERCEL_ENV)
+    || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
   return {
-    backend: isSupabaseServerConfigured() ? 'supabase' : dbBackend,
+    // Credentials alone do not mean this process is using Supabase storage.
+    backend: dbBackend,
+    supabaseConfigured: isSupabaseServerConfigured(),
+    // A memory store is always memory, even when running in a serverless process.
+    persistence: dbResolvedPath === ':memory:'
+      ? 'memory'
+      : isServerless ? 'ephemeral-serverless-filesystem' : 'local-file',
     sqliteMode: dbBackend,
     sqlitePath: dbResolvedPath === ':memory:' ? ':memory:' : path.basename(dbResolvedPath),
     fallbackReason: dbFallbackReason,
