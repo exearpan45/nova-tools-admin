@@ -12,14 +12,14 @@ import {
   isAuthRateLimited,
   clearAuthRateLimitForTests,
 } from '../server/auth.ts';
-import { getDb, recordAuditLog, resetDbForTests } from '../server/db.ts';
+import { getDb, getDbDiagnostics, recordAuditLog, resetDbForTests } from '../server/db.ts';
 import {
   parseGoogleServiceAccount,
   getGa4Config,
   getEnvironmentManifest,
 } from '../server/env.ts';
 
-test('AST registry parser extracts all 107 tools, 12 suites, and 20 guides from Nova-Tools', () => {
+test('AST registry parser extracts all 331 tools, 13 suites, and 44 guides from Nova-Tools', () => {
   const auditDir = '/tmp/nova-tools-audit';
   if (!fs.existsSync(auditDir)) {
     return;
@@ -28,14 +28,14 @@ test('AST registry parser extracts all 107 tools, 12 suites, and 20 guides from 
   const suites = parseSuitesDataTs(fs.readFileSync(`${auditDir}/src/data/suitesData.ts`, 'utf8'));
   const guides = parseGuidesDataTs(fs.readFileSync(`${auditDir}/src/data/guidesData.ts`, 'utf8'));
 
-  assert.equal(tools.length, 107);
-  assert.equal(suites.length, 12);
-  assert.equal(guides.length, 20);
+  assert.equal(tools.length, 331);
+  assert.equal(suites.length, 13);
+  assert.equal(guides.length, 44);
 
   const ids = new Set(tools.map((t) => t.id));
   const slugs = new Set(tools.map((t) => t.slug));
-  assert.equal(ids.size, 107);
-  assert.equal(slugs.size, 107);
+  assert.equal(ids.size, 331);
+  assert.equal(slugs.size, 331);
 });
 
 test('scrypt password hashing and verification rejects invalid passwords', () => {
@@ -51,6 +51,37 @@ test('authentication rate limiter blocks excessive attempts per IP', () => {
   }
   assert.equal(isAuthRateLimited('10.0.0.99'), true);
   clearAuthRateLimitForTests();
+});
+
+test('database diagnostics report the active SQLite backend and memory persistence when Supabase credentials exist', () => {
+  const previousPath = process.env.NOVA_DB_PATH;
+  const previousUrl = process.env.SUPABASE_URL;
+  const previousKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const previousVercel = process.env.VERCEL;
+  const previousVercelEnv = process.env.VERCEL_ENV;
+  const previousLambda = process.env.AWS_LAMBDA_FUNCTION_NAME;
+  try {
+    process.env.NOVA_DB_PATH = ':memory:';
+    process.env.VERCEL = '1';
+    process.env.SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role';
+    delete process.env.VERCEL_ENV;
+    delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+    resetDbForTests();
+    const diagnostics = getDbDiagnostics();
+    assert.equal(diagnostics.backend, 'sqlite');
+    assert.equal(diagnostics.sqliteMode, 'sqlite');
+    assert.equal(diagnostics.supabaseConfigured, true);
+    assert.equal(diagnostics.persistence, 'memory');
+  } finally {
+    resetDbForTests();
+    if (previousPath === undefined) delete process.env.NOVA_DB_PATH; else process.env.NOVA_DB_PATH = previousPath;
+    if (previousUrl === undefined) delete process.env.SUPABASE_URL; else process.env.SUPABASE_URL = previousUrl;
+    if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY; else process.env.SUPABASE_SERVICE_ROLE_KEY = previousKey;
+    if (previousVercel === undefined) delete process.env.VERCEL; else process.env.VERCEL = previousVercel;
+    if (previousVercelEnv === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = previousVercelEnv;
+    if (previousLambda === undefined) delete process.env.AWS_LAMBDA_FUNCTION_NAME; else process.env.AWS_LAMBDA_FUNCTION_NAME = previousLambda;
+  }
 });
 
 test('audit logger strips sensitive keys from metadata', () => {
